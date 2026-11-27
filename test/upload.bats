@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2329 # stubs are called indirectly by the code tested
 
 setup() {
     TEST_TMP="$(mktemp -d)"
@@ -138,9 +139,11 @@ STUB
 
 @test "_bunny_ls lists files only on 200" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=200
     local file='{"IsDirectory":false,"ObjectName":"a.jpg","Checksum":"ABC"}'
     local dir='{"IsDirectory":true,"ObjectName":"d"}'
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_BODY="[${file},${dir}]"
     run _bunny_ls hdr host secretzone some/path
     [[ "$status" -eq 0 ]]
@@ -149,7 +152,9 @@ STUB
 
 @test "_bunny_ls fails naming the path and status on 401" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=401
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_BODY='{"Message":"Unauthorized"}'
     run _bunny_ls hdr host secretzone some/path
     [[ "$status" -ne 0 ]]
@@ -161,7 +166,9 @@ STUB
 
 @test "_bunny_ls fails naming the path when curl exits nonzero" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=200
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_BODY='[]'
     export STUB_RC=7
     run _bunny_ls hdr host secretzone some/path
@@ -318,6 +325,7 @@ stage_upload_with_put() {
 
 @test "_bunny_put passes the stall and connect limits" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=201
     run _bunny_put hdr host zone rp "${TEST_TMP}/local/a.jpg" 7
     [[ "$status" -eq 0 ]]

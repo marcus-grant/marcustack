@@ -15,7 +15,11 @@ t FILE:
 
 # Lint shell scripts (extend paths as they appear)
 lint:
-    shellcheck scripts/lib/*.sh scripts/pipeline.sh test/*.sh
+    shellcheck -x --source-path=. \
+      scripts/lib/*.sh \
+      scripts/pipeline.sh \
+      test/*.sh \
+      test/*.bats
 
 # Wipe build outputs and run history
 clean:
