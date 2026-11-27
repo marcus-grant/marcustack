@@ -19,11 +19,27 @@ sum_of() {
     sha256sum <"$1" | cut -d' ' -f1
 }
 
-run_upload_site_stubbed() {
+stub_upload_dir() {
     _upload_dir() { echo "$3 $4 $5 $6 $7 $8" >>"${TEST_TMP}/calls"; }
-    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
-    upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c 7
+}
+
+stub_upload_dir_failing() {
+    _upload_dir() {
+        echo "$3 $4 $5 $6 $7 $8" >>"${TEST_TMP}/calls"
+        return 1
+    }
+}
+
+run_upload_pics_stubbed() {
+    stub_upload_dir
+    touch "${TEST_TMP}/p.hdr"
+    upload_pics "${TEST_TMP}/p.hdr" host pz /site c 7
+}
+
+run_upload_site_curl_stubbed() {
+    stub_upload_dir
+    touch "${TEST_TMP}/s.hdr"
+    upload_site_curl "${TEST_TMP}/s.hdr" host sz /site c 7
 }
 
 @test "plan puts every file against an empty listing" {
@@ -83,8 +99,8 @@ run_upload_site_stubbed() {
     [[ "$output" == *"put my pic.jpg"* ]]
 }
 
-@test "upload_site mirrors gallery pages to galleries" {
-    run_upload_site_stubbed
+@test "upload_site_curl mirrors gallery pages to galleries" {
+    run_upload_site_curl_stubbed
     run cat "${TEST_TMP}/calls"
     [[ "${output}" == *"sz /site/gallery/c gallery/c 0 0"* ]]
     [[ "${output}" == *"sz /site/gallery/c/pic gallery/c/pic 0 0"* ]]
@@ -92,8 +108,8 @@ run_upload_site_stubbed() {
     [[ "${output}" == *"sz /site/gallery/c/pic galleries/c/pic 0 0"* ]]
 }
 
-@test "upload_site sends only gallery pages under galleries" {
-    run_upload_site_stubbed
+@test "upload_site_curl sends only gallery pages under galleries" {
+    run_upload_site_curl_stubbed
     run awk '$3 ~ /^galleries\// && $2 ~ /^\/site\/gallery\//' \
         "${TEST_TMP}/calls"
     [[ "$(wc -l <<<"${output}")" -eq 2 ]]
@@ -180,16 +196,91 @@ STUB
     [[ "$status" -ne 0 ]]
 }
 
-@test "upload_site stops at the first failing directory" {
-    _upload_dir() {
-        echo "$5" >>"${TEST_TMP}/calls"
-        return 1
-    }
-    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
-    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c
+@test "upload_pics stops at the first failing directory" {
+    stub_upload_dir_failing
+    touch "${TEST_TMP}/p.hdr"
+    run upload_pics "${TEST_TMP}/p.hdr" host pz /site c 7
     [[ "$status" -ne 0 ]]
     [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 1 ]]
+}
+
+@test "upload_site_curl stops at the first failing directory" {
+    stub_upload_dir_failing
+    touch "${TEST_TMP}/s.hdr"
+    run upload_site_curl "${TEST_TMP}/s.hdr" host sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 1 ]]
+}
+
+@test "upload_pics calls _upload_dir only with the pics zone" {
+    run_upload_pics_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 2 ]]
+    [[ "$(awk '$1 != "pz"' "${TEST_TMP}/calls" | wc -l)" -eq 0 ]]
+}
+
+@test "upload_site_curl calls _upload_dir only with the site zone" {
+    run_upload_site_curl_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 6 ]]
+    [[ "$(awk '$1 != "sz"' "${TEST_TMP}/calls" | wc -l)" -eq 0 ]]
+}
+
+@test "upload_pics fails naming its unreadable header file" {
+    stub_upload_dir
+    run upload_pics "${TEST_TMP}/missing.hdr" host pz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site_curl fails naming its unreadable header file" {
+    stub_upload_dir
+    run upload_site_curl "${TEST_TMP}/missing.hdr" host sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site fails on an unreadable site header before any upload" {
+    stub_upload_dir
+    touch "${TEST_TMP}/p.hdr"
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/missing.hdr" host \
+        pz sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site fails on an unreadable pics header before any upload" {
+    stub_upload_dir
+    touch "${TEST_TMP}/s.hdr"
+    run upload_site "${TEST_TMP}/missing.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site runs pics then site, each with its own arguments" {
+    upload_pics() { echo "pics $*" >>"${TEST_TMP}/halves"; }
+    upload_site_curl() { echo "site $*" >>"${TEST_TMP}/halves"; }
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7
+    [[ "$status" -eq 0 ]]
+    mapfile -t halves <"${TEST_TMP}/halves"
+    [[ "${#halves[@]}" -eq 2 ]]
+    [[ "${halves[0]}" == "pics ${TEST_TMP}/p.hdr host pz /site c 7" ]]
+    [[ "${halves[1]}" == "site ${TEST_TMP}/s.hdr host sz /site c 7" ]]
+}
+
+@test "upload_site does not run the site half when pics fails" {
+    upload_pics() { echo pics >>"${TEST_TMP}/halves"; return 1; }
+    upload_site_curl() { echo site >>"${TEST_TMP}/halves"; }
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$(cat "${TEST_TMP}/halves")" == "pics" ]]
 }
 
 stage_upload_with_put() {
@@ -254,9 +345,15 @@ stage_upload_with_put() {
     [[ "$(sort -u "${TEST_TMP}/fwd")" == $'ls 7\nput 7\nrm 7' ]]
 }
 
-@test "upload_site forwards the stall to every directory" {
-    run_upload_site_stubbed
-    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 8 ]]
+@test "upload_pics forwards the stall to every directory" {
+    run_upload_pics_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 2 ]]
+    [[ "$(grep -vc ' 7$' "${TEST_TMP}/calls")" -eq 0 ]]
+}
+
+@test "upload_site_curl forwards the stall to every directory" {
+    run_upload_site_curl_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 6 ]]
     [[ "$(grep -vc ' 7$' "${TEST_TMP}/calls")" -eq 0 ]]
 }
 

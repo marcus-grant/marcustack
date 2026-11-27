@@ -148,17 +148,76 @@ _upload_dir() {
     return "${rc}"
 }
 
+# Upload the pics zone: originals and display renditions.
+# Args: pics_hdr host pics_zone site_dir collection stall_seconds.
+# The pics zone uploads over curl by design, until it moves to S3.
+# The header file is passed to curl by path, never read here.
+# Exits 1 naming an unreadable header file, or at the first failing
+# directory; later directories are not attempted.
+upload_pics() {
+    local hdr="$1" host="$2" zone="$3" site="$4" collection="$5"
+    local stall="$6"
+    local pics="${site}/pics/${collection}"
+    if [[ ! -r "${hdr}" ]]; then
+        echo "header file not readable: ${hdr}" >&2
+        return 1
+    fi
+    local kind
+    for kind in original display; do
+        _upload_dir "${hdr}" "${host}" "${zone}" \
+            "${pics}/${kind}" "pics/${collection}/${kind}" 1 1 "${stall}" ||
+            return 1
+    done
+}
+
+# Upload the site zone over curl: previews, thumbnails, gallery pages.
+# Args: site_hdr host site_zone site_dir collection stall_seconds.
+# Deprecated: curl is the site zone's fallback transport only.
+# Gallery pages go to both the gallery/ and galleries/ prefixes.
+# The header file is passed to curl by path, never read here.
+# Exits 1 naming an unreadable header file, or at the first failing
+# directory; later directories are not attempted.
+upload_site_curl() {
+    local hdr="$1" host="$2" zone="$3" site="$4" collection="$5"
+    local stall="$6"
+    local pics="${site}/pics/${collection}"
+    if [[ ! -r "${hdr}" ]]; then
+        echo "header file not readable: ${hdr}" >&2
+        return 1
+    fi
+    local kind
+    for kind in preview thumb; do
+        _upload_dir "${hdr}" "${host}" "${zone}" \
+            "${pics}/${kind}" "pics/${collection}/${kind}" 0 0 "${stall}" ||
+            return 1
+    done
+    local prefix
+    for prefix in gallery galleries; do
+        _upload_dir "${hdr}" "${host}" "${zone}" \
+            "${site}/gallery/${collection}" "${prefix}/${collection}" \
+            0 0 "${stall}" ||
+            return 1
+        _upload_dir "${hdr}" "${host}" "${zone}" \
+            "${site}/gallery/${collection}/pic" \
+            "${prefix}/${collection}/pic" 0 0 "${stall}" ||
+            return 1
+    done
+}
+
 # Upload split: originals and display to the pics zone, site-owned
 # dirs to the site zone.
 # Args: pics_hdr site_hdr host pics_zone site_zone site_dir
 # collection stall_seconds.
-# Header files are passed to curl by path, never read here.
-# Exits 1 at the first failing directory; later ones are not attempted.
+# Both header files are checked before either half runs, so an
+# unreadable one fails before any upload is attempted.
+# The pics half runs first; the site half is not attempted when it
+# fails.
+# Header files are passed by path, never read here.
+# Exits 1 naming an unreadable header file, or when either half fails.
 upload_site() {
     local pics_hdr="$1" site_hdr="$2" host="$3"
     local pics_zone="$4" site_zone="$5" site="$6" collection="$7"
     local stall="$8"
-    local pics="${site}/pics/${collection}"
     local hdr
     for hdr in "${pics_hdr}" "${site_hdr}"; do
         if [[ ! -r "${hdr}" ]]; then
@@ -166,26 +225,9 @@ upload_site() {
             return 1
         fi
     done
-    local kind
-    for kind in original display; do
-        _upload_dir "${pics_hdr}" "${host}" "${pics_zone}" \
-            "${pics}/${kind}" "pics/${collection}/${kind}" 1 1 "${stall}" ||
-            return 1
-    done
-    for kind in preview thumb; do
-        _upload_dir "${site_hdr}" "${host}" "${site_zone}" \
-            "${pics}/${kind}" "pics/${collection}/${kind}" 0 0 "${stall}" ||
-            return 1
-    done
-    local prefix
-    for prefix in gallery galleries; do
-        _upload_dir "${site_hdr}" "${host}" "${site_zone}" \
-            "${site}/gallery/${collection}" "${prefix}/${collection}" \
-            0 0 "${stall}" ||
-            return 1
-        _upload_dir "${site_hdr}" "${host}" "${site_zone}" \
-            "${site}/gallery/${collection}/pic" \
-            "${prefix}/${collection}/pic" 0 0 "${stall}" ||
-            return 1
-    done
+    upload_pics "${pics_hdr}" "${host}" "${pics_zone}" "${site}" \
+        "${collection}" "${stall}" ||
+        return 1
+    upload_site_curl "${site_hdr}" "${host}" "${site_zone}" "${site}" \
+        "${collection}" "${stall}"
 }
