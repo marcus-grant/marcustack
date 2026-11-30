@@ -172,3 +172,40 @@ teardown() {
     [[ "$status" -eq 0 ]]
     [[ ! -e "${TEST_TMP}/xdg/marcustack/gallery/rclone.conf" ]]
 }
+
+@test "load_config exposes rclone_stall_seconds when set" {
+    # Add `rclone_stall_seconds = 5` under [deploy].
+    # Assert CFG_RCLONE_STALL_SECONDS is 5.
+    sed -i '/^\[deploy\]/a rclone_stall_seconds = 5' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_RCLONE_STALL_SECONDS" == "5" ]]
+}
+
+@test "load_config defaults rclone_stall_seconds to 10 when absent" {
+    # No key added.
+    # Assert CFG_RCLONE_STALL_SECONDS is 10.
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_RCLONE_STALL_SECONDS" == "10" ]]
+}
+
+@test "load_config fails naming a non-integer rclone_stall_seconds" {
+    # Add `rclone_stall_seconds = abc`.
+    # Assert nonzero status and output containing rclone_stall_seconds.
+    sed -i '/^\[deploy\]/a rclone_stall_seconds = abc' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone_stall_seconds"* ]]
+}
+
+@test "load_config fails naming a zero rclone_stall_seconds" {
+    # Add `rclone_stall_seconds = 0`.
+    # Assert nonzero status and output containing rclone_stall_seconds.
+    sed -i '/^\[deploy\]/a rclone_stall_seconds = 0' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone_stall_seconds"* ]]
+}

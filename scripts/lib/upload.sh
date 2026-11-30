@@ -134,13 +134,21 @@ _upload_dir() {
                 echo "upload ${rdir}: put ${i}/${total} ${name}" >&2
                 _bunny_put "${hdr}" "${host}" "${zone}" \
                     "${rdir}/${name}" "${ldir}/${name}" "${stall}" ||
-                    { rc=1; break; } ;;
+                    {
+                        rc=1
+                        break
+                    }
+                ;;
             del)
                 i=$((i + 1))
                 echo "upload ${rdir}: del ${i}/${total} ${name}" >&2
                 _bunny_rm "${hdr}" "${host}" "${zone}" \
                     "${rdir}/${name}" "${stall}" ||
-                    { rc=1; break; } ;;
+                    {
+                        rc=1
+                        break
+                    }
+                ;;
             esac
         done <"${plan}"
     fi
@@ -200,6 +208,51 @@ upload_site_curl() {
         _upload_dir "${hdr}" "${host}" "${zone}" \
             "${site}/gallery/${collection}/pic" \
             "${prefix}/${collection}/pic" 0 0 "${stall}" ||
+            return 1
+    done
+}
+
+# Run rclone with the site zone name replaced in all its output.
+# Args: site_zone rclone_args...
+# rclone's stdout and stderr both go to stderr, filtered.
+# Exits with rclone's status, not the filter's.
+_rclone_redacted() {
+    local zone="$1"
+    shift
+    rclone "$@" 2>&1 | sed "s|${zone}|<site-zone>|g" >&2
+    return "${PIPESTATUS[0]}"
+}
+
+# Upload the site zone with rclone over Bunny's S3 API.
+# Args: rclone_conf site_zone site_dir collection stall_seconds.
+# One checksum sync per directory: previews, thumbnails, and the
+# gallery pages to both the gallery/ and galleries/ prefixes.
+# The rclone config file is passed by path, never read here.
+# Exits 1 naming rclone when it is not installed, naming an
+# unreadable rclone config file, or at the first failing sync;
+# later syncs are not attempted.
+upload_site_rclone() {
+    local conf="$1" zone="$2" site="$3" collection="$4" stall="$5"
+    if ! command -v rclone >/dev/null 2>&1; then
+        echo "rclone not found on PATH" >&2
+        return 1
+    fi
+    if [[ ! -r "${conf}" ]]; then
+        echo "rclone config not readable: ${conf}" >&2
+        return 1
+    fi
+    local -a flags=(--checksum --config "${conf}"
+        --contimeout "${stall}s" --timeout "${stall}s")
+    local pics="${site}/pics/${collection}" kind prefix
+    for kind in preview thumb; do
+        _rclone_redacted "${zone}" sync "${flags[@]}" "${pics}/${kind}" \
+            "site:${zone}/pics/${collection}/${kind}" ||
+            return 1
+    done
+    for prefix in gallery galleries; do
+        _rclone_redacted "${zone}" sync "${flags[@]}" \
+            "${site}/gallery/${collection}" \
+            "site:${zone}/${prefix}/${collection}" ||
             return 1
     done
 }

@@ -46,6 +46,11 @@ site_zone = "your-site-zone"
 # Seconds a request may stay stalled before it is aborted.
 # Optional; 60 when absent.
 # stall_seconds = 60
+# Seconds an rclone connection or transfer may stall before it is
+# aborted and retried.
+# Optional; 10 when absent.
+# Separate from stall_seconds, which bounds curl's pics uploads.
+# rclone_stall_seconds = 10
 # Site zone transport: rclone or curl.
 # Optional; rclone when absent.
 # curl is deprecated, kept only while Bunny's S3 API is a preview.

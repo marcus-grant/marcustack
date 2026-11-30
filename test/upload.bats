@@ -281,7 +281,10 @@ STUB
 }
 
 @test "upload_site does not run the site half when pics fails" {
-    upload_pics() { echo pics >>"${TEST_TMP}/halves"; return 1; }
+    upload_pics() {
+        echo pics >>"${TEST_TMP}/halves"
+        return 1
+    }
     upload_site_curl() { echo site >>"${TEST_TMP}/halves"; }
     touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
     run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
@@ -459,4 +462,70 @@ progress_scenario() {
         "${TEST_TMP}/local" rdir 0 0 7
     [[ "$status" -ne 0 ]]
     [[ -z "$(ls -A "${TEST_TMP}/tmp")" ]]
+}
+
+@test "upload_site_rclone fails naming rclone when it is not installed" {
+    mkdir -p "${TEST_TMP}/nobin"
+    touch "${TEST_TMP}/rclone.conf"
+    PATH="${TEST_TMP}/nobin" run upload_site_rclone \
+        "${TEST_TMP}/rclone.conf" sz /site c 10
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone not found on PATH"* ]]
+}
+
+# Test helper for upload_site_rclone tests.
+# Creates a fake rclone on PATH that logs each call.
+make_rclone_stub() {
+    mkdir -p "${TEST_TMP}/bin"
+    cat >"${TEST_TMP}/bin/rclone" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${TEST_TMP}/rclone.log"
+[[ -n "${STUB_OUT:-}" ]] && printf '%s\n' "${STUB_OUT}" >&2
+exit "${STUB_RC:-0}"
+STUB
+    chmod +x "${TEST_TMP}/bin/rclone"
+    PATH="${TEST_TMP}/bin:${PATH}"
+}
+
+@test "upload_site_rclone fails naming an unreadable rclone config" {
+    make_rclone_stub
+    run upload_site_rclone "${TEST_TMP}/missing.conf" sz /site c 10
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.conf"* ]]
+    [[ ! -e "${TEST_TMP}/rclone.log" ]]
+}
+
+@test "upload_site_rclone syncs the four site directories in order" {
+    make_rclone_stub
+    touch "${TEST_TMP}/rclone.conf"
+    run upload_site_rclone "${TEST_TMP}/rclone.conf" sz /site c 7
+    [[ "$status" -eq 0 ]]
+    local f="sync --checksum --config ${TEST_TMP}/rclone.conf"
+    f+=" --contimeout 7s --timeout 7s"
+    printf '%s\n' \
+        "${f} /site/pics/c/preview site:sz/pics/c/preview" \
+        "${f} /site/pics/c/thumb site:sz/pics/c/thumb" \
+        "${f} /site/gallery/c site:sz/gallery/c" \
+        "${f} /site/gallery/c site:sz/galleries/c" \
+        >"${TEST_TMP}/expected"
+    diff "${TEST_TMP}/expected" "${TEST_TMP}/rclone.log"
+}
+
+@test "upload_site_rclone stops at the first failing sync" {
+    make_rclone_stub
+    touch "${TEST_TMP}/rclone.conf"
+    STUB_RC=1 run upload_site_rclone "${TEST_TMP}/rclone.conf" sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/rclone.log")" -eq 1 ]]
+}
+
+@test "upload_site_rclone never prints the zone name" {
+    make_rclone_stub
+    touch "${TEST_TMP}/rclone.conf"
+    STUB_OUT='Put "http://h/secret-zone/x": connection refused' \
+        run upload_site_rclone "${TEST_TMP}/rclone.conf" \
+        secret-zone /site c 7
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *"secret-zone"* ]]
+    [[ "$output" == *'Put "http://h/<site-zone>/x"'* ]]
 }
