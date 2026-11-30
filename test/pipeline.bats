@@ -91,6 +91,15 @@ teardown() {
         grep -q '"${CFG_STALL_SECONDS}"'
 }
 
+# shellcheck disable=SC2016 # greps for the literal text, not its value
+@test "pipeline upload stage passes the transport and rclone values" {
+    local block
+    block="$(grep -A8 'run_stage upload' "${REPO_ROOT}/scripts/pipeline.sh")"
+    grep -q '"${CFG_SITE_TRANSPORT}"' <<<"${block}"
+    grep -q '"${CFG_RCLONE_CONF}"' <<<"${block}"
+    grep -q '"${CFG_RCLONE_STALL_SECONDS}"' <<<"${block}"
+}
+
 @test "pipeline does not upload when verification fails" {
     run bash "${REPO_ROOT}/scripts/pipeline.sh"
     [[ "$status" -ne 0 ]]

@@ -251,7 +251,7 @@ STUB
     stub_upload_dir
     touch "${TEST_TMP}/p.hdr"
     run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/missing.hdr" host \
-        pz sz /site c 7
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
     [[ ! -e "${TEST_TMP}/calls" ]]
@@ -261,23 +261,93 @@ STUB
     stub_upload_dir
     touch "${TEST_TMP}/s.hdr"
     run upload_site "${TEST_TMP}/missing.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c 7
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
     [[ ! -e "${TEST_TMP}/calls" ]]
 }
 
-@test "upload_site runs pics then site, each with its own arguments" {
+@test "upload_site curl runs pics then curl site, each with its args" {
     upload_pics() { echo "pics $*" >>"${TEST_TMP}/halves"; }
-    upload_site_curl() { echo "site $*" >>"${TEST_TMP}/halves"; }
+    upload_site_curl() { echo "curl $*" >>"${TEST_TMP}/halves"; }
+    upload_site_rclone() { echo "rclone $*" >>"${TEST_TMP}/halves"; }
     touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
     run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c 7
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
     [[ "$status" -eq 0 ]]
     mapfile -t halves <"${TEST_TMP}/halves"
     [[ "${#halves[@]}" -eq 2 ]]
     [[ "${halves[0]}" == "pics ${TEST_TMP}/p.hdr host pz /site c 7" ]]
-    [[ "${halves[1]}" == "site ${TEST_TMP}/s.hdr host sz /site c 7" ]]
+    [[ "${halves[1]}" == "curl ${TEST_TMP}/s.hdr host sz /site c 7" ]]
+}
+
+# Stubs both site halves and pics, logging each call to halves.
+# Creates readable pics and site header files and an rclone config,
+# and puts a fake rclone on PATH.
+stub_halves_for_transport() {
+    upload_pics() { echo "pics $*" >>"${TEST_TMP}/halves"; }
+    upload_site_curl() { echo "curl $*" >>"${TEST_TMP}/halves"; }
+    upload_site_rclone() { echo "rclone $*" >>"${TEST_TMP}/halves"; }
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" "${TEST_TMP}/r.conf"
+    make_rclone_stub
+}
+
+@test "upload_site rclone runs pics then rclone site, each with its args" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 rclone "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    mapfile -t halves <"${TEST_TMP}/halves"
+    [[ "${#halves[@]}" -eq 2 ]]
+    [[ "${halves[0]}" == "pics ${TEST_TMP}/p.hdr host pz /site c 7" ]]
+    [[ "${halves[1]}" == "rclone ${TEST_TMP}/r.conf sz /site c 5" ]]
+}
+
+@test "upload_site rclone runs with a missing site header file" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/missing.hdr" host \
+        pz sz /site c 7 rclone "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/halves")" -eq 2 ]]
+}
+
+@test "upload_site curl runs with no rclone and no rclone config" {
+    stub_halves_for_transport
+    rm -f "${TEST_TMP}/r.conf" "${TEST_TMP}/bin/rclone"
+    PATH="${TEST_TMP}/nobin" run upload_site "${TEST_TMP}/p.hdr" \
+        "${TEST_TMP}/s.hdr" host pz sz /site c 7 curl \
+        "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/halves")" -eq 2 ]]
+}
+
+@test "upload_site rclone fails naming an unreadable rclone config" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 rclone "${TEST_TMP}/missing.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.conf"* ]]
+    [[ ! -e "${TEST_TMP}/halves" ]]
+}
+
+@test "upload_site rclone fails naming rclone when it is not on PATH" {
+    stub_halves_for_transport
+    mkdir -p "${TEST_TMP}/nobin"
+    PATH="${TEST_TMP}/nobin" run upload_site "${TEST_TMP}/p.hdr" \
+        "${TEST_TMP}/s.hdr" host pz sz /site c 7 rclone \
+        "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone not found on PATH"* ]]
+    [[ ! -e "${TEST_TMP}/halves" ]]
+}
+
+@test "upload_site fails naming an unknown transport before any half" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 ftp "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"ftp"* ]]
+    [[ ! -e "${TEST_TMP}/halves" ]]
 }
 
 @test "upload_site does not run the site half when pics fails" {
@@ -288,7 +358,7 @@ STUB
     upload_site_curl() { echo site >>"${TEST_TMP}/halves"; }
     touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
     run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c 7
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
     [[ "$status" -ne 0 ]]
     [[ "$(cat "${TEST_TMP}/halves")" == "pics" ]]
 }
@@ -307,7 +377,8 @@ stage_upload_with_put() {
     stage_upload_with_put
     _bunny_put() { return 1; }
     run_stage upload -- upload_site "${TEST_TMP}/p.hdr" \
-        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 2>/dev/null
+        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 7 curl \
+        "${TEST_TMP}/r.conf" 5 2>/dev/null
     [[ "$(cat "${STAGE_RUN_DIR}/upload.status")" == "failure" ]]
 }
 
@@ -315,7 +386,8 @@ stage_upload_with_put() {
     stage_upload_with_put
     _bunny_put() { return 0; }
     run_stage upload -- upload_site "${TEST_TMP}/p.hdr" \
-        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 2>/dev/null
+        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 7 curl \
+        "${TEST_TMP}/r.conf" 5 2>/dev/null
     [[ "$(cat "${STAGE_RUN_DIR}/upload.status")" == "success" ]]
 }
 

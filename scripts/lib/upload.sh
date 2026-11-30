@@ -223,6 +223,22 @@ _rclone_redacted() {
     return "${PIPESTATUS[0]}"
 }
 
+# Check rclone is installed, then that its config file is readable.
+# Args: rclone_conf.
+# The config file is tested by path, never read.
+# Exits 1 naming rclone, or the unreadable config path.
+_rclone_precheck() {
+    local conf="$1"
+    if ! command -v rclone >/dev/null 2>&1; then
+        echo "rclone not found on PATH" >&2
+        return 1
+    fi
+    if [[ ! -r "${conf}" ]]; then
+        echo "rclone config not readable: ${conf}" >&2
+        return 1
+    fi
+}
+
 # Upload the site zone with rclone over Bunny's S3 API.
 # Args: rclone_conf site_zone site_dir collection stall_seconds.
 # One checksum sync per directory: previews, thumbnails, and the
@@ -233,14 +249,7 @@ _rclone_redacted() {
 # later syncs are not attempted.
 upload_site_rclone() {
     local conf="$1" zone="$2" site="$3" collection="$4" stall="$5"
-    if ! command -v rclone >/dev/null 2>&1; then
-        echo "rclone not found on PATH" >&2
-        return 1
-    fi
-    if [[ ! -r "${conf}" ]]; then
-        echo "rclone config not readable: ${conf}" >&2
-        return 1
-    fi
+    _rclone_precheck "${conf}" || return 1
     local -a flags=(--checksum --config "${conf}"
         --contimeout "${stall}s" --timeout "${stall}s")
     local pics="${site}/pics/${collection}" kind prefix
@@ -257,22 +266,35 @@ upload_site_rclone() {
     done
 }
 
-# Upload split: originals and display to the pics zone, site-owned
-# dirs to the site zone.
+# Upload split: originals and display to the pics zone over curl,
+# site-owned dirs to the site zone over the chosen transport.
 # Args: pics_hdr site_hdr host pics_zone site_zone site_dir
-# collection stall_seconds.
-# Both header files are checked before either half runs, so an
-# unreadable one fails before any upload is attempted.
+# collection stall_seconds transport rclone_conf rclone_stall_seconds.
+# Transport is rclone or curl; anything else fails naming it.
+# Every pre-check for the chosen transport runs before any upload:
+# the pics header always, then the site header for curl, or rclone
+# and its config for rclone.
+# A transport never requires the other transport's credentials.
 # The pics half runs first; the site half is not attempted when it
 # fails.
-# Header files are passed by path, never read here.
-# Exits 1 naming an unreadable header file, or when either half fails.
+# Header files and the rclone config are passed by path, never read.
+# Exits 1 naming the failed pre-check, or when either half fails.
 upload_site() {
     local pics_hdr="$1" site_hdr="$2" host="$3"
     local pics_zone="$4" site_zone="$5" site="$6" collection="$7"
-    local stall="$8"
+    local stall="$8" transport="$9" conf="${10}" rstall="${11}"
+    case "${transport}" in
+    rclone) _rclone_precheck "${conf}" || return 1 ;;
+    curl) ;;
+    *)
+        echo "unknown site transport: ${transport}" >&2
+        return 1
+        ;;
+    esac
+    local -a hdrs=("${pics_hdr}")
+    [[ "${transport}" == "curl" ]] && hdrs+=("${site_hdr}")
     local hdr
-    for hdr in "${pics_hdr}" "${site_hdr}"; do
+    for hdr in "${hdrs[@]}"; do
         if [[ ! -r "${hdr}" ]]; then
             echo "header file not readable: ${hdr}" >&2
             return 1
@@ -281,6 +303,11 @@ upload_site() {
     upload_pics "${pics_hdr}" "${host}" "${pics_zone}" "${site}" \
         "${collection}" "${stall}" ||
         return 1
-    upload_site_curl "${site_hdr}" "${host}" "${site_zone}" "${site}" \
-        "${collection}" "${stall}"
+    if [[ "${transport}" == "rclone" ]]; then
+        upload_site_rclone "${conf}" "${site_zone}" "${site}" \
+            "${collection}" "${rstall}"
+    else
+        upload_site_curl "${site_hdr}" "${host}" "${site_zone}" "${site}" \
+            "${collection}" "${stall}"
+    fi
 }
