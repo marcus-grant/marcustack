@@ -68,10 +68,11 @@ Never copy one here; a copy is a second definition and will drift.
 When a failure traces upstream, file it upstream.
 Do not add compensating logic here.
 
-An external service proving a connection possible doesn't mean anything.
-This project burned hours trying to make rclone work with Bunny.net.
-Going off only the simplistic notion that getting controls to work meant
-transfers would work fine when they never will.
+This project burned hours trying to make rclone work with Bunny.net over FTP.
+Getting the control connection to work said nothing about transfers,
+which never worked over FTP.
+rclone over Bunny's S3-compatible API is the path that works,
+proven by full transfers, not by a connection.
 
 ## Ways of working
 
