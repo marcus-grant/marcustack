@@ -33,9 +33,11 @@ version = "v0.0.5"
 [deploy]
 # Credentials are found by convention at
 # ~/.config/marcustack/gallery/pics.hdr and site.hdr,
-# one AccessKey header line each.
-# Both files are shared by every collection.
-# marcustack passes those paths to curl and never reads them.
+# one AccessKey header line each, used by curl,
+# and ~/.config/marcustack/gallery/rclone.conf, used by rclone,
+# created with `rclone config --config PATH`.
+# All three files are shared by every collection.
+# marcustack passes those paths along and never reads them.
 # Bunny storage endpoint for both zones, from the API/HTTP pane.
 storage_host = "storage.bunnycdn.com"
 # Storage zone names for this gallery.
@@ -44,3 +46,7 @@ site_zone = "your-site-zone"
 # Seconds a request may stay stalled before it is aborted.
 # Optional; 60 when absent.
 # stall_seconds = 60
+# Site zone transport: rclone or curl.
+# Optional; rclone when absent.
+# curl is deprecated, kept only while Bunny's S3 API is a preview.
+# site_transport = "rclone"
