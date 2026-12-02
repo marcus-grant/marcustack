@@ -18,6 +18,7 @@ lint:
     shellcheck -x --source-path=. \
       scripts/lib/*.sh \
       scripts/pipeline.sh \
+      scripts/edge-check.sh \
       test/*.sh \
       test/*.bats
 
@@ -36,6 +37,10 @@ check: lint test
 install-normpic:
     uv tool install --force \
       "git+https://github.com/marcus-grant/normpic@$(grep -A2 '\[normpic\]' "${MARCUSTACK_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/marcustack/config.toml}" | grep version | cut -d'"' -f2)"
+
+# Check the edge revalidates HTML and caches assets (read-only)
+edge-check:
+    bash scripts/edge-check.sh
 
 # Run the gallery pipeline
 pipeline:
