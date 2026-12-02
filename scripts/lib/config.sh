@@ -19,24 +19,90 @@ _cfg_get() {
     ' "${file}"
 }
 
-# Read a single-line inline TOML array of strings, one entry per line.
+# Read one inline TOML array, possibly spanning lines, as one line.
+# Comments are dropped, newlines become spaces, strings stay intact.
+# Absent key: no output. A structural failure prints !REASON, where
+# REASON is notarray, unclosed-eof, unclosed-table, or trailing.
+# Exits 0 always.
+_cfg_array_raw() {
+    local file="$1" table="$2" key="$3"
+    awk -v table="[${table}]" -v key="${key}" '
+        function scan(s,    i, c, post) {
+            instr = 0
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                if (instr) {
+                    out = out c
+                    if (c == "\\") { i++; out = out substr(s, i, 1) }
+                    else if (c == "\"") instr = 0
+                } else if (c == "\"") {
+                    instr = 1
+                    out = out c
+                } else if (c == "#") {
+                    return
+                } else if (c == "]") {
+                    out = out c
+                    closed = 1
+                    post = substr(s, i + 1)
+                    sub(/#.*$/, "", post)
+                    gsub(/[ \t\r]/, "", post)
+                    if (post != "") status = "trailing"
+                    return
+                } else {
+                    out = out c
+                }
+            }
+        }
+        collecting {
+            if ($0 ~ /^[ \t]*\[/) { status = "unclosed-table"; exit }
+            out = out " "
+            scan($0)
+            if (closed || status != "") exit
+            next
+        }
+        $0 == table { in_table = 1; next }
+        /^\[/ { in_table = 0 }
+        in_table && $0 ~ ("^[ \t]*" key "[ \t]*=") {
+            found = 1
+            v = $0
+            sub(/^[^=]*=[ \t]*/, "", v)
+            if (substr(v, 1, 1) != "[") { status = "notarray"; exit }
+            out = "["
+            scan(substr(v, 2))
+            if (closed || status != "") exit
+            collecting = 1
+            next
+        }
+        END {
+            if (!found) exit
+            if (status != "") print "!" status
+            else if (!closed) print "!unclosed-eof"
+            else print out
+        }
+    ' "${file}"
+}
+
+# Read an inline TOML array of strings, one entry per line.
+# The array may span lines and carry comments.
 # Absent key: no output, exits 0.
 # Malformed or empty array: names the key on stderr, never a value,
 # and exits 1.
 _cfg_array_get() {
     local file="$1" table="$2" key="$3"
-    local raw inner token n=0
+    local raw inner token n=0 why
     local -a tokens=()
 
-    raw="$(_cfg_get "${file}" "${table}" "${key}")"
+    raw="$(_cfg_array_raw "${file}" "${table}" "${key}")"
     [[ -z "${raw}" ]] && return 0
 
-    if [[ "${raw}" != "["* ]]; then
-        echo "config ${file}: ${key} must be an array" >&2
-        return 1
-    fi
-    if [[ "${raw}" != *"]" ]]; then
-        echo "config ${file}: ${key} must be a single-line array" >&2
+    if [[ "${raw}" == "!"* ]]; then
+        case "${raw#!}" in
+        notarray) why="must be an array" ;;
+        unclosed-eof) why="array is not closed before end of file" ;;
+        unclosed-table) why="array is not closed before the next table" ;;
+        *) why="has content after the closing bracket" ;;
+        esac
+        echo "config ${file}: ${key} ${why}" >&2
         return 1
     fi
 

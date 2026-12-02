@@ -57,9 +57,12 @@ site_zone = "your-site-zone"
 # site_transport = "rclone"
 # Public base URLs of the gallery, each with its gallery prefix.
 # Optional; read only by the edge check.
-# A single-line array of strings, each starting with https:// and
-# ending with /.
-# gallery_urls = ["https://example.b-cdn.net/gallery/", "https://example.b-cdn.net/galleries/"]
+# An array of strings, on one line or several, each starting with
+# https:// and ending with /. Comments are allowed inside it.
+# gallery_urls = [
+#     "https://a.example/gallery/",
+#     "https://a.example/galleries/",
+# ]
 # Minimum max-age in seconds the edge check accepts on a
 # content-addressed asset.
 # Optional; 86400 when absent. Read only by the edge check.
