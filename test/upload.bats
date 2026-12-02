@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2329 # stubs are called indirectly by the code tested
 
 setup() {
     TEST_TMP="$(mktemp -d)"
@@ -19,11 +20,27 @@ sum_of() {
     sha256sum <"$1" | cut -d' ' -f1
 }
 
-run_upload_site_stubbed() {
+stub_upload_dir() {
     _upload_dir() { echo "$3 $4 $5 $6 $7 $8" >>"${TEST_TMP}/calls"; }
-    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
-    upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c 7
+}
+
+stub_upload_dir_failing() {
+    _upload_dir() {
+        echo "$3 $4 $5 $6 $7 $8" >>"${TEST_TMP}/calls"
+        return 1
+    }
+}
+
+run_upload_pics_stubbed() {
+    stub_upload_dir
+    touch "${TEST_TMP}/p.hdr"
+    upload_pics "${TEST_TMP}/p.hdr" host pz /site c 7
+}
+
+run_upload_site_curl_stubbed() {
+    stub_upload_dir
+    touch "${TEST_TMP}/s.hdr"
+    upload_site_curl "${TEST_TMP}/s.hdr" host sz /site c 7
 }
 
 @test "plan puts every file against an empty listing" {
@@ -83,8 +100,8 @@ run_upload_site_stubbed() {
     [[ "$output" == *"put my pic.jpg"* ]]
 }
 
-@test "upload_site mirrors gallery pages to galleries" {
-    run_upload_site_stubbed
+@test "upload_site_curl mirrors gallery pages to galleries" {
+    run_upload_site_curl_stubbed
     run cat "${TEST_TMP}/calls"
     [[ "${output}" == *"sz /site/gallery/c gallery/c 0 0"* ]]
     [[ "${output}" == *"sz /site/gallery/c/pic gallery/c/pic 0 0"* ]]
@@ -92,8 +109,8 @@ run_upload_site_stubbed() {
     [[ "${output}" == *"sz /site/gallery/c/pic galleries/c/pic 0 0"* ]]
 }
 
-@test "upload_site sends only gallery pages under galleries" {
-    run_upload_site_stubbed
+@test "upload_site_curl sends only gallery pages under galleries" {
+    run_upload_site_curl_stubbed
     run awk '$3 ~ /^galleries\// && $2 ~ /^\/site\/gallery\//' \
         "${TEST_TMP}/calls"
     [[ "$(wc -l <<<"${output}")" -eq 2 ]]
@@ -122,9 +139,11 @@ STUB
 
 @test "_bunny_ls lists files only on 200" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=200
     local file='{"IsDirectory":false,"ObjectName":"a.jpg","Checksum":"ABC"}'
     local dir='{"IsDirectory":true,"ObjectName":"d"}'
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_BODY="[${file},${dir}]"
     run _bunny_ls hdr host secretzone some/path
     [[ "$status" -eq 0 ]]
@@ -133,7 +152,9 @@ STUB
 
 @test "_bunny_ls fails naming the path and status on 401" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=401
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_BODY='{"Message":"Unauthorized"}'
     run _bunny_ls hdr host secretzone some/path
     [[ "$status" -ne 0 ]]
@@ -145,7 +166,9 @@ STUB
 
 @test "_bunny_ls fails naming the path when curl exits nonzero" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=200
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_BODY='[]'
     export STUB_RC=7
     run _bunny_ls hdr host secretzone some/path
@@ -180,16 +203,164 @@ STUB
     [[ "$status" -ne 0 ]]
 }
 
-@test "upload_site stops at the first failing directory" {
-    _upload_dir() {
-        echo "$5" >>"${TEST_TMP}/calls"
-        return 1
-    }
-    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
-    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
-        pz sz /site c
+@test "upload_pics stops at the first failing directory" {
+    stub_upload_dir_failing
+    touch "${TEST_TMP}/p.hdr"
+    run upload_pics "${TEST_TMP}/p.hdr" host pz /site c 7
     [[ "$status" -ne 0 ]]
     [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 1 ]]
+}
+
+@test "upload_site_curl stops at the first failing directory" {
+    stub_upload_dir_failing
+    touch "${TEST_TMP}/s.hdr"
+    run upload_site_curl "${TEST_TMP}/s.hdr" host sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 1 ]]
+}
+
+@test "upload_pics calls _upload_dir only with the pics zone" {
+    run_upload_pics_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 2 ]]
+    [[ "$(awk '$1 != "pz"' "${TEST_TMP}/calls" | wc -l)" -eq 0 ]]
+}
+
+@test "upload_site_curl calls _upload_dir only with the site zone" {
+    run_upload_site_curl_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 6 ]]
+    [[ "$(awk '$1 != "sz"' "${TEST_TMP}/calls" | wc -l)" -eq 0 ]]
+}
+
+@test "upload_pics fails naming its unreadable header file" {
+    stub_upload_dir
+    run upload_pics "${TEST_TMP}/missing.hdr" host pz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site_curl fails naming its unreadable header file" {
+    stub_upload_dir
+    run upload_site_curl "${TEST_TMP}/missing.hdr" host sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site fails on an unreadable site header before any upload" {
+    stub_upload_dir
+    touch "${TEST_TMP}/p.hdr"
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/missing.hdr" host \
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site fails on an unreadable pics header before any upload" {
+    stub_upload_dir
+    touch "${TEST_TMP}/s.hdr"
+    run upload_site "${TEST_TMP}/missing.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.hdr"* ]]
+    [[ ! -e "${TEST_TMP}/calls" ]]
+}
+
+@test "upload_site curl runs pics then curl site, each with its args" {
+    upload_pics() { echo "pics $*" >>"${TEST_TMP}/halves"; }
+    upload_site_curl() { echo "curl $*" >>"${TEST_TMP}/halves"; }
+    upload_site_rclone() { echo "rclone $*" >>"${TEST_TMP}/halves"; }
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    mapfile -t halves <"${TEST_TMP}/halves"
+    [[ "${#halves[@]}" -eq 2 ]]
+    [[ "${halves[0]}" == "pics ${TEST_TMP}/p.hdr host pz /site c 7" ]]
+    [[ "${halves[1]}" == "curl ${TEST_TMP}/s.hdr host sz /site c 7" ]]
+}
+
+# Stubs both site halves and pics, logging each call to halves.
+# Creates readable pics and site header files and an rclone config,
+# and puts a fake rclone on PATH.
+stub_halves_for_transport() {
+    upload_pics() { echo "pics $*" >>"${TEST_TMP}/halves"; }
+    upload_site_curl() { echo "curl $*" >>"${TEST_TMP}/halves"; }
+    upload_site_rclone() { echo "rclone $*" >>"${TEST_TMP}/halves"; }
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" "${TEST_TMP}/r.conf"
+    make_rclone_stub
+}
+
+@test "upload_site rclone runs pics then rclone site, each with its args" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 rclone "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    mapfile -t halves <"${TEST_TMP}/halves"
+    [[ "${#halves[@]}" -eq 2 ]]
+    [[ "${halves[0]}" == "pics ${TEST_TMP}/p.hdr host pz /site c 7" ]]
+    [[ "${halves[1]}" == "rclone ${TEST_TMP}/r.conf sz /site c 5" ]]
+}
+
+@test "upload_site rclone runs with a missing site header file" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/missing.hdr" host \
+        pz sz /site c 7 rclone "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/halves")" -eq 2 ]]
+}
+
+@test "upload_site curl runs with no rclone and no rclone config" {
+    stub_halves_for_transport
+    rm -f "${TEST_TMP}/r.conf" "${TEST_TMP}/bin/rclone"
+    PATH="${TEST_TMP}/nobin" run upload_site "${TEST_TMP}/p.hdr" \
+        "${TEST_TMP}/s.hdr" host pz sz /site c 7 curl \
+        "${TEST_TMP}/r.conf" 5
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/halves")" -eq 2 ]]
+}
+
+@test "upload_site rclone fails naming an unreadable rclone config" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 rclone "${TEST_TMP}/missing.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.conf"* ]]
+    [[ ! -e "${TEST_TMP}/halves" ]]
+}
+
+@test "upload_site rclone fails naming rclone when it is not on PATH" {
+    stub_halves_for_transport
+    mkdir -p "${TEST_TMP}/nobin"
+    PATH="${TEST_TMP}/nobin" run upload_site "${TEST_TMP}/p.hdr" \
+        "${TEST_TMP}/s.hdr" host pz sz /site c 7 rclone \
+        "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone not found on PATH"* ]]
+    [[ ! -e "${TEST_TMP}/halves" ]]
+}
+
+@test "upload_site fails naming an unknown transport before any half" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 ftp "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"ftp"* ]]
+    [[ ! -e "${TEST_TMP}/halves" ]]
+}
+
+@test "upload_site does not run the site half when pics fails" {
+    upload_pics() {
+        echo pics >>"${TEST_TMP}/halves"
+        return 1
+    }
+    upload_site_curl() { echo site >>"${TEST_TMP}/halves"; }
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
+    [[ "$status" -ne 0 ]]
+    [[ "$(cat "${TEST_TMP}/halves")" == "pics" ]]
 }
 
 stage_upload_with_put() {
@@ -206,7 +377,8 @@ stage_upload_with_put() {
     stage_upload_with_put
     _bunny_put() { return 1; }
     run_stage upload -- upload_site "${TEST_TMP}/p.hdr" \
-        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 2>/dev/null
+        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 7 curl \
+        "${TEST_TMP}/r.conf" 5 2>/dev/null
     [[ "$(cat "${STAGE_RUN_DIR}/upload.status")" == "failure" ]]
 }
 
@@ -214,7 +386,8 @@ stage_upload_with_put() {
     stage_upload_with_put
     _bunny_put() { return 0; }
     run_stage upload -- upload_site "${TEST_TMP}/p.hdr" \
-        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 2>/dev/null
+        "${TEST_TMP}/s.hdr" host pz sz "${TEST_TMP}/site" c 7 curl \
+        "${TEST_TMP}/r.conf" 5 2>/dev/null
     [[ "$(cat "${STAGE_RUN_DIR}/upload.status")" == "success" ]]
 }
 
@@ -227,6 +400,7 @@ stage_upload_with_put() {
 
 @test "_bunny_put passes the stall and connect limits" {
     make_curl_stub
+    # shellcheck disable=SC2030,SC2031 # each bats test is its own subshell
     export STUB_CODE=201
     run _bunny_put hdr host zone rp "${TEST_TMP}/local/a.jpg" 7
     [[ "$status" -eq 0 ]]
@@ -254,9 +428,15 @@ stage_upload_with_put() {
     [[ "$(sort -u "${TEST_TMP}/fwd")" == $'ls 7\nput 7\nrm 7' ]]
 }
 
-@test "upload_site forwards the stall to every directory" {
-    run_upload_site_stubbed
-    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 8 ]]
+@test "upload_pics forwards the stall to every directory" {
+    run_upload_pics_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 2 ]]
+    [[ "$(grep -vc ' 7$' "${TEST_TMP}/calls")" -eq 0 ]]
+}
+
+@test "upload_site_curl forwards the stall to every directory" {
+    run_upload_site_curl_stubbed
+    [[ "$(wc -l <"${TEST_TMP}/calls")" -eq 6 ]]
     [[ "$(grep -vc ' 7$' "${TEST_TMP}/calls")" -eq 0 ]]
 }
 
@@ -354,4 +534,70 @@ progress_scenario() {
         "${TEST_TMP}/local" rdir 0 0 7
     [[ "$status" -ne 0 ]]
     [[ -z "$(ls -A "${TEST_TMP}/tmp")" ]]
+}
+
+@test "upload_site_rclone fails naming rclone when it is not installed" {
+    mkdir -p "${TEST_TMP}/nobin"
+    touch "${TEST_TMP}/rclone.conf"
+    PATH="${TEST_TMP}/nobin" run upload_site_rclone \
+        "${TEST_TMP}/rclone.conf" sz /site c 10
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone not found on PATH"* ]]
+}
+
+# Test helper for upload_site_rclone tests.
+# Creates a fake rclone on PATH that logs each call.
+make_rclone_stub() {
+    mkdir -p "${TEST_TMP}/bin"
+    cat >"${TEST_TMP}/bin/rclone" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${TEST_TMP}/rclone.log"
+[[ -n "${STUB_OUT:-}" ]] && printf '%s\n' "${STUB_OUT}" >&2
+exit "${STUB_RC:-0}"
+STUB
+    chmod +x "${TEST_TMP}/bin/rclone"
+    PATH="${TEST_TMP}/bin:${PATH}"
+}
+
+@test "upload_site_rclone fails naming an unreadable rclone config" {
+    make_rclone_stub
+    run upload_site_rclone "${TEST_TMP}/missing.conf" sz /site c 10
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"${TEST_TMP}/missing.conf"* ]]
+    [[ ! -e "${TEST_TMP}/rclone.log" ]]
+}
+
+@test "upload_site_rclone syncs the four site directories in order" {
+    make_rclone_stub
+    touch "${TEST_TMP}/rclone.conf"
+    run upload_site_rclone "${TEST_TMP}/rclone.conf" sz /site c 7
+    [[ "$status" -eq 0 ]]
+    local f="sync --checksum --config ${TEST_TMP}/rclone.conf"
+    f+=" --contimeout 7s --timeout 7s"
+    printf '%s\n' \
+        "${f} /site/pics/c/preview site:sz/pics/c/preview" \
+        "${f} /site/pics/c/thumb site:sz/pics/c/thumb" \
+        "${f} /site/gallery/c site:sz/gallery/c" \
+        "${f} /site/gallery/c site:sz/galleries/c" \
+        >"${TEST_TMP}/expected"
+    diff "${TEST_TMP}/expected" "${TEST_TMP}/rclone.log"
+}
+
+@test "upload_site_rclone stops at the first failing sync" {
+    make_rclone_stub
+    touch "${TEST_TMP}/rclone.conf"
+    STUB_RC=1 run upload_site_rclone "${TEST_TMP}/rclone.conf" sz /site c 7
+    [[ "$status" -ne 0 ]]
+    [[ "$(wc -l <"${TEST_TMP}/rclone.log")" -eq 1 ]]
+}
+
+@test "upload_site_rclone never prints the zone name" {
+    make_rclone_stub
+    touch "${TEST_TMP}/rclone.conf"
+    STUB_OUT='Put "http://h/secret-zone/x": connection refused' \
+        run upload_site_rclone "${TEST_TMP}/rclone.conf" \
+        secret-zone /site c 7
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *"secret-zone"* ]]
+    [[ "$output" == *'Put "http://h/<site-zone>/x"'* ]]
 }

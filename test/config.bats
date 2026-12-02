@@ -137,3 +137,75 @@ teardown() {
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"stall_seconds"* ]]
 }
+
+@test "load_config defaults site_transport to rclone when absent" {
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_SITE_TRANSPORT" == "rclone" ]]
+}
+
+@test "load_config exposes site_transport when set to curl" {
+    sed -i '/^\[deploy\]/a site_transport = "curl"' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_SITE_TRANSPORT" == "curl" ]]
+}
+
+@test "load_config fails naming an unknown site_transport" {
+    sed -i '/^\[deploy\]/a site_transport = "ftp"' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"site_transport"* ]]
+}
+
+@test "load_config sets the rclone config path under XDG_CONFIG_HOME" {
+    source scripts/lib/config.sh
+    XDG_CONFIG_HOME="${TEST_TMP}/xdg" load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_RCLONE_CONF" == "${TEST_TMP}/xdg/marcustack/gallery/rclone.conf" ]]
+}
+
+@test "load_config loads when no rclone config file exists" {
+    source scripts/lib/config.sh
+    XDG_CONFIG_HOME="${TEST_TMP}/xdg" \
+        run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -eq 0 ]]
+    [[ ! -e "${TEST_TMP}/xdg/marcustack/gallery/rclone.conf" ]]
+}
+
+@test "load_config exposes rclone_stall_seconds when set" {
+    # Add `rclone_stall_seconds = 5` under [deploy].
+    # Assert CFG_RCLONE_STALL_SECONDS is 5.
+    sed -i '/^\[deploy\]/a rclone_stall_seconds = 5' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_RCLONE_STALL_SECONDS" == "5" ]]
+}
+
+@test "load_config defaults rclone_stall_seconds to 10 when absent" {
+    # No key added.
+    # Assert CFG_RCLONE_STALL_SECONDS is 10.
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_RCLONE_STALL_SECONDS" == "10" ]]
+}
+
+@test "load_config fails naming a non-integer rclone_stall_seconds" {
+    # Add `rclone_stall_seconds = abc`.
+    # Assert nonzero status and output containing rclone_stall_seconds.
+    sed -i '/^\[deploy\]/a rclone_stall_seconds = abc' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone_stall_seconds"* ]]
+}
+
+@test "load_config fails naming a zero rclone_stall_seconds" {
+    # Add `rclone_stall_seconds = 0`.
+    # Assert nonzero status and output containing rclone_stall_seconds.
+    sed -i '/^\[deploy\]/a rclone_stall_seconds = 0' "${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rclone_stall_seconds"* ]]
+}

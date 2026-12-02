@@ -7,15 +7,21 @@ decisions that are settled.
 
 ## Critical path
 
-Normpic `v0.1.1` -> galleria -> marcustack deploy.
-Gated, not parallel.
-Everything else waits for a live gallery.
+The original critical path is complete:
+normpic `v0.1.1`, then galleria, then the marcustack deploy.
+The wedding gallery is live through it, and nothing is gated behind it.
+
+Next, in order:
+
+- the HTML revalidation rule goes live at the edge,
+- then galleria `v0.0.6` is pinned and deployed.
 
 ## Projects
 
 - **marcustack** (shell + just): pipeline orchestrator.
   - Owns deploy, CDN, and `CONTENT_PATH` staging.
-  - Running a bounded slice that invokes normpic on a local collection.
+  - Deploys the live wedding gallery.
+  - The site zone syncs over rclone; the pics zone uploads over curl.
 - **personal-site** / **personal-site-content** (11ty):
   - renderer and content, `marcusgrant.se`.
   - Bootstrapped, parked.
@@ -23,7 +29,8 @@ Everything else waits for a live gallery.
   - `v0.1.1` published, contract frozen.
   - Parked.
 - **galleria** (Python): static gallery generator, consumes normpic manifests.
-  - Next up.
+  - `v0.0.6` released; the live gallery serves `v0.0.5` output.
+  - The `v0.0.6` pin waits for the HTML revalidation rule.
   - Stops at local output.
 - **retro-theme** (CSS):
   - shared design system, PicoCSS base.
@@ -92,16 +99,42 @@ hostnames.
 marcustack owns the path from galleria's output to the CDN.
 The wedding gallery is live through it.
 
+An earlier Pelican placeholder site shared the old site zone.
+It was retired deliberately when the site zone moved to S3.
+
+- It was a placeholder; personal-site replaces it.
+- Visitors reach the gallery's grid and per-photo pages, not the root.
+- The root of the gallery's hostname now returns 404.
+
 ### Settled Deployment Decisions
 
 - The storage split above.
 - Variant names in config and edge routing are `original` and
   `display`, matching galleria's rendition kinds.
-- Transport is Bunny's HTTP storage API via curl.
-  - rclone over FTP is ruled out: its FTP client desyncs against Bunny's daemon
-    - and every transfer errors after the 226 reply.
-  - Zone listings return per-file SHA256,
-    - so idempotence is content-true without a local record.
+- Transport differs by zone.
+  - The site zone syncs with rclone over Bunny's S3-compatible API.
+    - One `rclone sync --checksum` per synced directory.
+    - rclone's output is filtered so the zone name never prints.
+  - The pics zone uploads over Bunny's HTTP storage API via curl.
+  - curl stays as the site zone's deprecated fallback.
+    - It retires when Bunny announces S3 as generally available.
+  - rclone over FTP is ruled out.
+    - Its FTP client desyncs against Bunny's daemon.
+    - Every transfer errors after the 226 reply.
+  - Listings carry content hashes: SHA256 over HTTP, MD5 over S3.
+    - So skipping unchanged files needs no local record.
+- S3 zone constraints, learned creating the site zone:
+  - S3 can only be enabled when a zone is created.
+  - Zones cannot be renamed, and the tier cannot change.
+  - Replication regions can be added later, never removed.
+  - The S3 regions offered were Frankfurt, New York and Singapore.
+  - The Edge (SSD) tier requires Frankfurt as the primary region.
+  - An S3 zone still accepts the HTTP storage API, so curl can use it.
+- The site zone is Edge (SSD), primary Frankfurt, replicated to New York.
+  - Edge suits small, frequently fetched files.
+  - New York shortens cache misses for visitors in North America.
+- Zone names follow `PREFIX-COMPONENT-ROLE`.
+  - The prefix lives in local configuration, not in this repository.
 - Two zones total, shared by every gallery collection;
   - each collection is a subtree keyed by collection name.
   - Zone-per-gallery is rejected as needless.
@@ -116,6 +149,18 @@ The wedding gallery is live through it.
     - rule conditions match the full URL including hostname,
       - so a bare `*.*` negation matches every request via the hostname's dots.
     - Anchor negative patterns past the host: `*/gallery/*.*`.
+
+### HTML revalidation at the edge
+
+Settled, not yet live at the edge.
+
+- Content-addressed artifacts are immutable and cache long.
+  - A new build means a new name.
+- HTML is the only mutable artifact: the same URL every build.
+- So HTML revalidates on every request, and everything else caches long.
+- Observed when the site zone moved:
+  - the edge was still serving pages older than the deployed build,
+  - until the pull zone's cache was purged.
 
 ### Target architecture, recorded, ordering open
 

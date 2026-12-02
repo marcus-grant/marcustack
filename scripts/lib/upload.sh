@@ -134,13 +134,21 @@ _upload_dir() {
                 echo "upload ${rdir}: put ${i}/${total} ${name}" >&2
                 _bunny_put "${hdr}" "${host}" "${zone}" \
                     "${rdir}/${name}" "${ldir}/${name}" "${stall}" ||
-                    { rc=1; break; } ;;
+                    {
+                        rc=1
+                        break
+                    }
+                ;;
             del)
                 i=$((i + 1))
                 echo "upload ${rdir}: del ${i}/${total} ${name}" >&2
                 _bunny_rm "${hdr}" "${host}" "${zone}" \
                     "${rdir}/${name}" "${stall}" ||
-                    { rc=1; break; } ;;
+                    {
+                        rc=1
+                        break
+                    }
+                ;;
             esac
         done <"${plan}"
     fi
@@ -148,44 +156,158 @@ _upload_dir() {
     return "${rc}"
 }
 
-# Upload split: originals and display to the pics zone, site-owned
-# dirs to the site zone.
-# Args: pics_hdr site_hdr host pics_zone site_zone site_dir
-# collection stall_seconds.
-# Header files are passed to curl by path, never read here.
-# Exits 1 at the first failing directory; later ones are not attempted.
-upload_site() {
-    local pics_hdr="$1" site_hdr="$2" host="$3"
-    local pics_zone="$4" site_zone="$5" site="$6" collection="$7"
-    local stall="$8"
+# Upload the pics zone: originals and display renditions.
+# Args: pics_hdr host pics_zone site_dir collection stall_seconds.
+# The pics zone uploads over curl by design, until it moves to S3.
+# The header file is passed to curl by path, never read here.
+# Exits 1 naming an unreadable header file, or at the first failing
+# directory; later directories are not attempted.
+upload_pics() {
+    local hdr="$1" host="$2" zone="$3" site="$4" collection="$5"
+    local stall="$6"
     local pics="${site}/pics/${collection}"
-    local hdr
-    for hdr in "${pics_hdr}" "${site_hdr}"; do
-        if [[ ! -r "${hdr}" ]]; then
-            echo "header file not readable: ${hdr}" >&2
-            return 1
-        fi
-    done
+    if [[ ! -r "${hdr}" ]]; then
+        echo "header file not readable: ${hdr}" >&2
+        return 1
+    fi
     local kind
     for kind in original display; do
-        _upload_dir "${pics_hdr}" "${host}" "${pics_zone}" \
+        _upload_dir "${hdr}" "${host}" "${zone}" \
             "${pics}/${kind}" "pics/${collection}/${kind}" 1 1 "${stall}" ||
             return 1
     done
+}
+
+# Upload the site zone over curl: previews, thumbnails, gallery pages.
+# Args: site_hdr host site_zone site_dir collection stall_seconds.
+# Deprecated: curl is the site zone's fallback transport only.
+# Gallery pages go to both the gallery/ and galleries/ prefixes.
+# The header file is passed to curl by path, never read here.
+# Exits 1 naming an unreadable header file, or at the first failing
+# directory; later directories are not attempted.
+upload_site_curl() {
+    local hdr="$1" host="$2" zone="$3" site="$4" collection="$5"
+    local stall="$6"
+    local pics="${site}/pics/${collection}"
+    if [[ ! -r "${hdr}" ]]; then
+        echo "header file not readable: ${hdr}" >&2
+        return 1
+    fi
+    local kind
     for kind in preview thumb; do
-        _upload_dir "${site_hdr}" "${host}" "${site_zone}" \
+        _upload_dir "${hdr}" "${host}" "${zone}" \
             "${pics}/${kind}" "pics/${collection}/${kind}" 0 0 "${stall}" ||
             return 1
     done
     local prefix
     for prefix in gallery galleries; do
-        _upload_dir "${site_hdr}" "${host}" "${site_zone}" \
+        _upload_dir "${hdr}" "${host}" "${zone}" \
             "${site}/gallery/${collection}" "${prefix}/${collection}" \
             0 0 "${stall}" ||
             return 1
-        _upload_dir "${site_hdr}" "${host}" "${site_zone}" \
+        _upload_dir "${hdr}" "${host}" "${zone}" \
             "${site}/gallery/${collection}/pic" \
             "${prefix}/${collection}/pic" 0 0 "${stall}" ||
             return 1
     done
+}
+
+# Run rclone with the site zone name replaced in all its output.
+# Args: site_zone rclone_args...
+# rclone's stdout and stderr both go to stderr, filtered.
+# Exits with rclone's status, not the filter's.
+_rclone_redacted() {
+    local zone="$1"
+    shift
+    rclone "$@" 2>&1 | sed "s|${zone}|<site-zone>|g" >&2
+    return "${PIPESTATUS[0]}"
+}
+
+# Check rclone is installed, then that its config file is readable.
+# Args: rclone_conf.
+# The config file is tested by path, never read.
+# Exits 1 naming rclone, or the unreadable config path.
+_rclone_precheck() {
+    local conf="$1"
+    if ! command -v rclone >/dev/null 2>&1; then
+        echo "rclone not found on PATH" >&2
+        return 1
+    fi
+    if [[ ! -r "${conf}" ]]; then
+        echo "rclone config not readable: ${conf}" >&2
+        return 1
+    fi
+}
+
+# Upload the site zone with rclone over Bunny's S3 API.
+# Args: rclone_conf site_zone site_dir collection stall_seconds.
+# One checksum sync per directory: previews, thumbnails, and the
+# gallery pages to both the gallery/ and galleries/ prefixes.
+# The rclone config file is passed by path, never read here.
+# Exits 1 naming rclone when it is not installed, naming an
+# unreadable rclone config file, or at the first failing sync;
+# later syncs are not attempted.
+upload_site_rclone() {
+    local conf="$1" zone="$2" site="$3" collection="$4" stall="$5"
+    _rclone_precheck "${conf}" || return 1
+    local -a flags=(--checksum --config "${conf}"
+        --contimeout "${stall}s" --timeout "${stall}s")
+    local pics="${site}/pics/${collection}" kind prefix
+    for kind in preview thumb; do
+        _rclone_redacted "${zone}" sync "${flags[@]}" "${pics}/${kind}" \
+            "site:${zone}/pics/${collection}/${kind}" ||
+            return 1
+    done
+    for prefix in gallery galleries; do
+        _rclone_redacted "${zone}" sync "${flags[@]}" \
+            "${site}/gallery/${collection}" \
+            "site:${zone}/${prefix}/${collection}" ||
+            return 1
+    done
+}
+
+# Upload split: originals and display to the pics zone over curl,
+# site-owned dirs to the site zone over the chosen transport.
+# Args: pics_hdr site_hdr host pics_zone site_zone site_dir
+# collection stall_seconds transport rclone_conf rclone_stall_seconds.
+# Transport is rclone or curl; anything else fails naming it.
+# Every pre-check for the chosen transport runs before any upload:
+# the pics header always, then the site header for curl, or rclone
+# and its config for rclone.
+# A transport never requires the other transport's credentials.
+# The pics half runs first; the site half is not attempted when it
+# fails.
+# Header files and the rclone config are passed by path, never read.
+# Exits 1 naming the failed pre-check, or when either half fails.
+upload_site() {
+    local pics_hdr="$1" site_hdr="$2" host="$3"
+    local pics_zone="$4" site_zone="$5" site="$6" collection="$7"
+    local stall="$8" transport="$9" conf="${10}" rstall="${11}"
+    case "${transport}" in
+    rclone) _rclone_precheck "${conf}" || return 1 ;;
+    curl) ;;
+    *)
+        echo "unknown site transport: ${transport}" >&2
+        return 1
+        ;;
+    esac
+    local -a hdrs=("${pics_hdr}")
+    [[ "${transport}" == "curl" ]] && hdrs+=("${site_hdr}")
+    local hdr
+    for hdr in "${hdrs[@]}"; do
+        if [[ ! -r "${hdr}" ]]; then
+            echo "header file not readable: ${hdr}" >&2
+            return 1
+        fi
+    done
+    upload_pics "${pics_hdr}" "${host}" "${pics_zone}" "${site}" \
+        "${collection}" "${stall}" ||
+        return 1
+    if [[ "${transport}" == "rclone" ]]; then
+        upload_site_rclone "${conf}" "${site_zone}" "${site}" \
+            "${collection}" "${rstall}"
+    else
+        upload_site_curl "${site_hdr}" "${host}" "${site_zone}" "${site}" \
+            "${collection}" "${stall}"
+    fi
 }

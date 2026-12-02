@@ -22,120 +22,6 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
-### ft/rclone-site-upload
-
-The site zone moves from the curl uploader to rclone,
-over Bunny's S3-compatible storage API.
-This replaces the planned upload parallelism work, now cancelled:
-rclone gives concurrency and hash-based incremental sync directly.
-
-Settled:
-
-- rclone uploads the site zone; the pics zone stays on curl.
-  - Two upload mechanisms is the accepted temporary price.
-  - Moving pics is low priority and tracked separately.
-- The curl site upload stays in the repo, runnable and selectable.
-  - It is marked deprecated.
-  - It retires when Bunny announces S3 as generally available.
-    - A condition, not a date.
-- Every sync runs with `--checksum`.
-  - Without it, rclone compares size and time, not content hashes.
-- Stage start and end lines and the run header stay as they are.
-
-Field-tested on throwaway zones, all since deleted:
-
-- Frankfurt S3 endpoint: `https://de-s3.storage.bunnycdn.com`.
-  - Access key ID is the zone name; the secret is the zone password.
-  - rclone backend `s3`, provider `Other`, region left blank.
-- S3 can only be enabled when a zone is created.
-  - Zones cannot be renamed, so the new zone's name is final.
-  - S3 zones exist only in Frankfurt, New York and Singapore.
-  - Bunny's docs call S3 a closed preview; this account has access.
-- Listings carry an MD5 equal to the local file's MD5.
-  - That holds for single-request uploads.
-  - rclone's multipart cutoff is 200 MiB; gallery files are far below.
-- Full site tree, 2598 files, 16 parallel transfers:
-  - about 15 seconds, 0 errors, 0 retries, 0 refused requests,
-  - so `--tpslimit` is not needed;
-  - a rerun on the unchanged tree copied nothing, in under 1 second.
-- Repointing an existing pull zone's origin to another storage zone:
-  - keeps the hostname, edge rules and settings,
-  - took effect in about 20 seconds.
-- Trap: never grep a transfer log for bare numeric status codes.
-  - Photo file names carry timestamps such as `T185429`.
-  - Match status codes in their response context instead.
-
-Decided:
-
-- Credentials: `~/.config/marcustack/gallery/rclone.conf`.
-  - Created by the maintainer with `rclone config --config PATH`.
-  - marcustack checks it is readable and passes `--config PATH`.
-  - marcustack never reads the file.
-  - One remote per gallery zone: `site` now, `pics` when pics moves.
-  - Zones serving more than the gallery get a separate file.
-- The new site zone:
-  - Frankfurt primary, S3 enabled, New York replication,
-  - on the old site zone's storage tier.
-  - Replication regions can be added later but never removed.
-  - Its name is chosen by the maintainer and never printed.
-  - Visitors reach the pull zone's hostname, which a repoint keeps.
-- The transport is chosen by a `[deploy]` config key.
-  - `rclone` when the key is absent.
-  - curl is deprecated and expected to be removed.
-  - It stays only while Bunny's S3 API is a preview and still changing.
-  - The key's name is decided against the code.
-- One `rclone sync` per directory, four in all:
-  - `pics/COLLECTION/preview`,
-  - `pics/COLLECTION/thumb`,
-  - `gallery/COLLECTION` to `gallery/COLLECTION`,
-  - `gallery/COLLECTION` to `galleries/COLLECTION`.
-  - An explicit list fails visibly when galleria adds a directory.
-    - Exclude filters would publish anything new by default.
-  - galleria v0.0.6 writes its stylesheets inside `gallery/COLLECTION/`.
-- rclone's timeouts come from config, never hardcoded.
-  - Whether they share `stall_seconds` is decided when planned.
-  - rclone's retries stay at its defaults.
-  - curl's `stall_seconds` behavior for the pics zone does not change.
-- The old site zone is kept through migration and acceptance.
-  - One read-only curl listing of the new zone decides the fallback.
-  - HTTP 200: the curl fallback targets the new zone.
-    - The old zone is then deleted after acceptance.
-  - Otherwise the old zone stays as the fallback target.
-
-Migration, in order:
-
-- Create the new S3 site zone and the rclone config file.
-- Probe the new zone with one read-only curl listing.
-- Sync the current build to the new zone.
-  - It is galleria v0.0.5 output, identical to what is live.
-  - Both zones then hold the same content.
-- Repoint the live site pull zone's origin to the new zone.
-- Purge the pull zone's cache as insurance.
-- Switch the config to the new zone.
-- Acceptance:
-  - a deploy that syncs to the new zone and copies nothing,
-  - public gallery URLs still serving on both prefixes.
-- Delete the old site zone, only if the probe returned HTTP 200.
-  - A destructive operation under `doc/QA.md`.
-  - Its pre-flight list is that one zone.
-
-The closing Doc commit brings `doc/ecosystem.md` current:
-
-- Critical path: the live-gallery gate is discharged.
-- Project statuses for galleria and marcustack are stale.
-  - galleria v0.0.6 is released; the live gallery runs v0.0.5 output.
-- Transport:
-  - rclone over FTP stays ruled out,
-  - rclone over S3 is adopted for the site zone,
-  - curl stays as the deprecated fallback until S3 is GA,
-  - with the zone constraints above.
-- Add the HTML staleness rule, and whether it is live at the edge.
-- Scope of that doc: what each project is, its status,
-  - cross-project contracts and boundaries, settled decisions,
-  - never another project's internals.
-- `doc/CONTRIBUTE.md` tells the rclone story as FTP only.
-  - Keep the lesson, and say that S3 is the path that works.
-
 ### HTML revalidation rule at the edge
 
 Must be live before the galleria v0.0.6 deploy.
@@ -180,7 +66,6 @@ Steps:
 ### ft/output-modes
 
 marcustack's output gets two renderers over one event stream.
-Lands after `ft/rclone-site-upload`.
 
 - One emit function takes a structured event.
   - Stage, status, and detail.
@@ -201,6 +86,13 @@ Lands after `ft/rclone-site-upload`.
   - Log: `--stats 10s --stats-one-line`.
   - So the mode must reach the rclone call, not only marcustack's lines.
 - Keep the stage start and end lines and the run header.
+- rclone's output passes through the zone filter in `scripts/lib/upload.sh`.
+  - The filter may break `--progress`, which redraws in place.
+  - Filter only in log mode, or confirm progress never shows the zone.
+- An opt-out shows rclone's output unfiltered.
+  - `-v`/`--verbose` or an environment variable, decided with the flags.
+  - Unfiltered output prints the zone name.
+    - It is never relayed, pasted or copied anywhere.
 
 Acceptance is the galleria v0.0.6 deploy:
 
@@ -254,7 +146,7 @@ pics is write-once, so mistakes accumulate there permanently.
 - It is the enumerated pre-flight list that `doc/QA.md` requires
   - before any deploy that can delete or overwrite live content.
 - Built on `rclone sync --dry-run --checksum`.
-  - Site zone first, after `ft/rclone-site-upload`.
+  - Site zone first.
   - Pics zone when it moves to S3, with the same command.
   - No curl-based version: it would be thrown away at that move.
 
@@ -349,12 +241,67 @@ The installed normpic can drift from the `[normpic]` pin in config.
 Low priority, but it will happen.
 The pics zone holds originals and display copies.
 
-- Same path as the site zone in `ft/rclone-site-upload`:
+- Same path the site zone took:
   - a new S3 zone, a full sync, a pull zone repoint, a purge.
 - It is the slow case for curl.
   - A new collection uploads hundreds of large files sequentially.
 - Once done, the curl uploader has no remaining user.
   - Unless the S3 fallback is still needed, it can then be removed.
+
+### rclone parallel transfers
+
+`upload_site_rclone` passes no `--transfers`, so rclone runs 4 at once.
+The first full site sync took about 70 seconds; the field test at 16
+took about 15.
+Unchanged deploys copy nothing, so this matters only for full syncs.
+
+- A `[deploy]` key with a default, read through `load_config`.
+  - 16 matches the field test, which saw no refused requests.
+- Decide whether it is worth a key before building it.
+
+### Guard an empty zone in the rclone filter
+
+`_rclone_redacted` builds its `sed` pattern from the zone name.
+An empty zone makes `sed` fail, and all of rclone's output is lost.
+`load_config` rejects an empty `site_zone`, so the pipeline never gets
+there; a direct call can.
+
+- Fail naming the missing zone before running rclone.
+- A test calls it with an empty zone.
+
+### Root URL redirect
+
+The root of the gallery's hostname returns 404 since the Pelican
+placeholder was retired.
+
+- An edge rule redirects the root to `gallery/wedding/`.
+- It is an edge change: state it in full and verify it by requests.
+  - See "Changes with no diff" in `doc/QA.md`.
+- Revisit when personal-site takes the root.
+
+### Config loading in Python
+
+`load_config` handles every key by hand in shell: read, default,
+validate, export, and near-identical tests for each.
+Its awk parser reads only the simplest TOML.
+
+- A small Python loader using `tomllib` and one table of keys.
+  - Each key has a type, a default, and whether it is required.
+  - One generic loop validates every key.
+- The loader prints shell assignments, quoted.
+  - The shell captures the output and checks the exit status first.
+  - Only then does it evaluate the output.
+  - `source <(...)` is ruled out: it discards a failed exit status.
+  - Only names on the key table are ever printed.
+- Variables are named `MARCUSTACK_CFG_*`, generated from the table.
+  - Plain `MARCUSTACK_*` stays for switches the maintainer sets.
+- No environment overrides of loaded values.
+  - The loader reads the TOML only.
+  - Blanket overrides wait for confstack.
+  - A specific override may be added for a real need, deliberately.
+- The loader never opens a credential file; it only builds paths.
+- confstack replaces it later behind the same boundary.
+- Its place in the queue is open.
 
 ## Project housekeeping
 
