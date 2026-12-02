@@ -94,9 +94,14 @@ For a change of this kind:
   - Hop count is what reveals a loop.
   - A looping URL can still end in a plausible code.
 
-Where the repository gains a script for this, the rung becomes running
-it.
+Where the repository gains a script for this,
+the rung becomes running it.
 Until then it is done by hand and stated in the submission.
+
+- The HTML revalidation rule has one: `just edge-check`.
+  - It runs against the live edge, so the maintainer runs it.
+  - Its output names paths below the host, never the host.
+- The redirect rules have none yet; they are still checked by hand.
 
 ## Destructive operations
 
