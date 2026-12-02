@@ -94,6 +94,7 @@ load_config() {
     export CFG_RCLONE_CONF
     export CFG_RCLONE_STALL_SECONDS
     export CFG_GALLERY_URLS
+    export CFG_EDGE_ASSET_MIN_AGE CFG_EDGE_TIMEOUT_SECONDS
 
     CFG_FULL_DIR="$(_cfg_abs "$(_cfg_get "${file}" source full_dir)")"
     CFG_WEB_DIR="$(_cfg_abs "$(_cfg_get "${file}" source web_dir)")"
@@ -108,6 +109,11 @@ load_config() {
     : "${CFG_STALL_SECONDS:=60}"
     CFG_RCLONE_STALL_SECONDS="$(_cfg_get "${file}" deploy rclone_stall_seconds)"
     : "${CFG_RCLONE_STALL_SECONDS:=10}"
+    CFG_EDGE_ASSET_MIN_AGE="$(_cfg_get "${file}" deploy edge_asset_min_age)"
+    : "${CFG_EDGE_ASSET_MIN_AGE:=86400}"
+    CFG_EDGE_TIMEOUT_SECONDS="$(_cfg_get "${file}" deploy \
+        edge_timeout_seconds)"
+    : "${CFG_EDGE_TIMEOUT_SECONDS:=15}"
     CFG_SITE_TRANSPORT="$(_cfg_get "${file}" deploy site_transport)"
     : "${CFG_SITE_TRANSPORT:=rclone}"
     local _hdr_dir
@@ -135,6 +141,18 @@ load_config() {
 
     if [[ ! "${CFG_RCLONE_STALL_SECONDS}" =~ ^[1-9][0-9]*$ ]]; then
         echo "config ${file}: rclone_stall_seconds must be a positive" \
+            "integer" >&2
+        return 1
+    fi
+
+    if [[ ! "${CFG_EDGE_ASSET_MIN_AGE}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "config ${file}: edge_asset_min_age must be a positive" \
+            "integer" >&2
+        return 1
+    fi
+
+    if [[ ! "${CFG_EDGE_TIMEOUT_SECONDS}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "config ${file}: edge_timeout_seconds must be a positive" \
             "integer" >&2
         return 1
     fi

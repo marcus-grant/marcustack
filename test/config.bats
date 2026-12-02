@@ -314,3 +314,56 @@ add_deploy() {
     [[ "$output" == *"gallery_urls"* ]]
     [[ "$output" != *"leak.example"* ]]
 }
+
+@test "load_config defaults the edge keys when absent" {
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_EDGE_ASSET_MIN_AGE" == "86400" ]]
+    [[ "$CFG_EDGE_TIMEOUT_SECONDS" == "15" ]]
+}
+
+@test "load_config exposes edge_asset_min_age when set" {
+    add_deploy 'edge_asset_min_age = 3600'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_EDGE_ASSET_MIN_AGE" == "3600" ]]
+}
+
+@test "load_config exposes edge_timeout_seconds when set" {
+    add_deploy 'edge_timeout_seconds = 5'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_EDGE_TIMEOUT_SECONDS" == "5" ]]
+}
+
+@test "load_config fails naming a zero edge_asset_min_age" {
+    add_deploy 'edge_asset_min_age = 0'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_asset_min_age"* ]]
+}
+
+@test "load_config fails naming a non-integer edge_asset_min_age" {
+    add_deploy 'edge_asset_min_age = abc'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_asset_min_age"* ]]
+}
+
+@test "load_config fails naming a zero edge_timeout_seconds" {
+    add_deploy 'edge_timeout_seconds = 0'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_timeout_seconds"* ]]
+}
+
+@test "load_config fails naming a non-integer edge_timeout_seconds" {
+    add_deploy 'edge_timeout_seconds = 1.5'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_timeout_seconds"* ]]
+}

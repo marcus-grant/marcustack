@@ -60,3 +60,10 @@ site_zone = "your-site-zone"
 # A single-line array of strings, each starting with https:// and
 # ending with /.
 # gallery_urls = ["https://example.b-cdn.net/gallery/", "https://example.b-cdn.net/galleries/"]
+# Minimum max-age in seconds the edge check accepts on a
+# content-addressed asset.
+# Optional; 86400 when absent. Read only by the edge check.
+# edge_asset_min_age = 86400
+# Seconds each edge check request may take before it is abandoned.
+# Optional; 15 when absent. Read only by the edge check.
+# edge_timeout_seconds = 15
