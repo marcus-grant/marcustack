@@ -209,3 +209,108 @@ teardown() {
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"rclone_stall_seconds"* ]]
 }
+
+# Insert raw text after the [deploy] header of the test config.
+add_deploy() {
+    printf '%s\n' "$1" >"${TEST_TMP}/ins"
+    sed -i "/^\[deploy\]/r ${TEST_TMP}/ins" "${TEST_TMP}/config.toml"
+}
+
+@test "load_config leaves gallery_urls empty when absent" {
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -eq 0 ]]
+    load_config "${TEST_TMP}/config.toml"
+    [[ -z "$CFG_GALLERY_URLS" ]]
+}
+
+@test "load_config exposes gallery_urls newline-separated in order" {
+    add_deploy 'gallery_urls = ["https://a.example.b-cdn.net/gallery/", "https://a.example.b-cdn.net/galleries/"]'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    mapfile -t urls <<<"${CFG_GALLERY_URLS}"
+    [[ "${#urls[@]}" -eq 2 ]]
+    [[ "${urls[0]}" == "https://a.example.b-cdn.net/gallery/" ]]
+    [[ "${urls[1]}" == "https://a.example.b-cdn.net/galleries/" ]]
+}
+
+@test "load_config accepts gallery_urls without spaces and a trailing comma" {
+    add_deploy 'gallery_urls = ["https://a.example.b-cdn.net/g/","https://b.example.b-cdn.net/h/",]'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    mapfile -t urls <<<"${CFG_GALLERY_URLS}"
+    [[ "${#urls[@]}" -eq 2 ]]
+    [[ "${urls[1]}" == "https://b.example.b-cdn.net/h/" ]]
+}
+
+@test "load_config ignores gallery_urls in another table" {
+    printf '[other]\ngallery_urls = ["http://bad"]\n' >>"${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ -z "$CFG_GALLERY_URLS" ]]
+}
+
+@test "load_config fails naming an empty gallery_urls array" {
+    add_deploy 'gallery_urls = []'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+}
+
+@test "load_config fails naming a blank gallery_urls array" {
+    add_deploy 'gallery_urls = [ ]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+}
+
+@test "load_config rejects a multi-line gallery_urls without leaking" {
+    add_deploy "$(printf 'gallery_urls = [\n  "https://leak.example.b-cdn.net/g/",\n]')"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" == *"single"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config rejects an http gallery_urls entry by position" {
+    add_deploy 'gallery_urls = ["https://ok.example.b-cdn.net/g/", "http://leak.example.b-cdn.net/g/"]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" == *"2"* ]]
+    [[ "$output" != *"leak.example"* ]]
+    [[ "$output" != *"ok.example"* ]]
+}
+
+@test "load_config rejects a gallery_urls entry without trailing slash" {
+    add_deploy 'gallery_urls = ["https://ok.example.b-cdn.net/g/", "https://leak.example.b-cdn.net/g"]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" == *"2"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config rejects an unquoted gallery_urls entry" {
+    add_deploy 'gallery_urls = [https://leak.example.b-cdn.net/g/]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config rejects a scalar gallery_urls without leaking" {
+    add_deploy 'gallery_urls = "https://leak.example.b-cdn.net/g/"'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}

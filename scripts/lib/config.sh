@@ -19,6 +19,51 @@ _cfg_get() {
     ' "${file}"
 }
 
+# Read a single-line inline TOML array of strings, one entry per line.
+# Absent key: no output, exits 0.
+# Malformed or empty array: names the key on stderr, never a value,
+# and exits 1.
+_cfg_array_get() {
+    local file="$1" table="$2" key="$3"
+    local raw inner token n=0
+    local -a tokens=()
+
+    raw="$(_cfg_get "${file}" "${table}" "${key}")"
+    [[ -z "${raw}" ]] && return 0
+
+    if [[ "${raw}" != "["* ]]; then
+        echo "config ${file}: ${key} must be an array" >&2
+        return 1
+    fi
+    if [[ "${raw}" != *"]" ]]; then
+        echo "config ${file}: ${key} must be a single-line array" >&2
+        return 1
+    fi
+
+    inner="${raw#\[}"
+    inner="${inner%\]}"
+    inner="${inner#"${inner%%[![:space:]]*}"}"
+    inner="${inner%"${inner##*[![:space:]]}"}"
+    if [[ -z "${inner}" ]]; then
+        echo "config ${file}: ${key} must not be empty" >&2
+        return 1
+    fi
+
+    IFS=, read -ra tokens <<<"${inner}"
+    for token in "${tokens[@]}"; do
+        n=$((n + 1))
+        token="${token#"${token%%[![:space:]]*}"}"
+        token="${token%"${token##*[![:space:]]}"}"
+        if [[ ! "${token}" =~ ^\"[^\"]+\"$ ]]; then
+            echo "config ${file}: ${key} entry ${n} is not a quoted" \
+                "string" >&2
+            return 1
+        fi
+        token="${token#\"}"
+        printf '%s\n' "${token%\"}"
+    done
+}
+
 # Resolve a path against the repository root when relative.
 # Absolute paths pass through unchanged.
 _cfg_abs() {
@@ -48,6 +93,7 @@ load_config() {
     export CFG_PICS_HDR CFG_SITE_HDR CFG_STALL_SECONDS CFG_SITE_TRANSPORT
     export CFG_RCLONE_CONF
     export CFG_RCLONE_STALL_SECONDS
+    export CFG_GALLERY_URLS
 
     CFG_FULL_DIR="$(_cfg_abs "$(_cfg_get "${file}" source full_dir)")"
     CFG_WEB_DIR="$(_cfg_abs "$(_cfg_get "${file}" source web_dir)")"
@@ -98,6 +144,20 @@ load_config() {
         echo "config ${file}: site_transport must be rclone or curl" >&2
         return 1
     fi
+
+    local urls n=0 url
+    CFG_GALLERY_URLS=""
+    urls="$(_cfg_array_get "${file}" deploy gallery_urls)" || return 1
+    while IFS= read -r url; do
+        [[ -z "${url}" ]] && continue
+        n=$((n + 1))
+        if [[ ! "${url}" =~ ^https://.+/$ ]]; then
+            echo "config ${file}: gallery_urls entry ${n} must start" \
+                "with https:// and end with /" >&2
+            return 1
+        fi
+    done <<<"${urls}"
+    CFG_GALLERY_URLS="${urls}"
 
     for key in CFG_FULL_DIR CFG_WEB_DIR; do
         [[ -d "${!key}" ]] && continue

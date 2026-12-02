@@ -55,3 +55,8 @@ site_zone = "your-site-zone"
 # Optional; rclone when absent.
 # curl is deprecated, kept only while Bunny's S3 API is a preview.
 # site_transport = "rclone"
+# Public base URLs of the gallery, each with its gallery prefix.
+# Optional; read only by the edge check.
+# A single-line array of strings, each starting with https:// and
+# ending with /.
+# gallery_urls = ["https://example.b-cdn.net/gallery/", "https://example.b-cdn.net/galleries/"]
