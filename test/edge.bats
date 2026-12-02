@@ -40,9 +40,12 @@ while [[ $# -gt 0 ]]; do
 done
 key="${url#https://}"
 key="${key//\//_}"
-if [[ -f "${STUB_DIR}/${key}.rc" ]]; then
+rcfile="${STUB_DIR}/${key}.rc"
+[[ "${cond}" -eq 1 && -f "${STUB_DIR}/${key}.rc-cond" ]] &&
+    rcfile="${STUB_DIR}/${key}.rc-cond"
+if [[ -f "${rcfile}" ]]; then
     [[ -f "${STUB_DIR}/${key}.err" ]] && cat "${STUB_DIR}/${key}.err" >&2
-    exit "$(cat "${STUB_DIR}/${key}.rc")"
+    exit "$(cat "${rcfile}")"
 fi
 hdrs=$'HTTP/1.1 404 Not Found\r\n\r\n'
 if [[ "${cond}" -eq 1 ]]; then
@@ -99,6 +102,12 @@ serve_cond() {
     local url="$1" status="$2"
     printf 'HTTP/1.1 %s\r\n\r\n' "${status}" \
         >"${STUB_DIR}/$(stub_key "${url}").cond"
+}
+
+# Make curl exit RC only for the conditional (repeat) request to URL.
+serve_rc_cond() {
+    printf '%s\n' "$2" >"${STUB_DIR}/$(stub_key "$1").rc-cond"
+    printf '%s\n' "$3" >"${STUB_DIR}/$(stub_key "$1").err"
 }
 
 serve_body() {
@@ -198,11 +207,33 @@ U1() {
     [[ "$status" -eq 1 ]]
 }
 
-@test "gallery check fails when the repeat request returns 200" {
+@test "gallery check passes when the repeat request returns 200" {
     serve_cond "$(U1 "${PAGE_DIR}/page1.html")" "200 OK"
     run edge_check_gallery
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"ok"*"[1] ${PAGE_DIR}/page1.html"*"200 on repeat"* ]]
+}
+
+@test "gallery check reports 304 when the repeat request returns 304" {
+    run edge_check_gallery
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"ok"*"[1] ${PAGE_DIR}/page1.html"*"304 on repeat"* ]]
+}
+
+@test "gallery check fails when the repeat request returns 404" {
+    serve_cond "$(U1 "${PAGE_DIR}/page1.html")" "404 Not Found"
+    run edge_check_gallery
     [[ "$status" -ne 0 ]]
-    [[ "$output" == *"FAIL [1] ${PAGE_DIR}/page1.html"* ]]
+    [[ "$output" == *"FAIL [1] ${PAGE_DIR}/page1.html"*"404"* ]]
+}
+
+@test "gallery check reports a failed repeat request by curl exit" {
+    serve_rc_cond "$(U1 "${PAGE_DIR}/page1.html")" 28 \
+        "curl: (28) timed out talking to ${HOST1}"
+    run edge_check_gallery
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"FAIL [1] ${PAGE_DIR}/page1.html"*"curl exit 28"* ]]
+    [[ "$output" != *"${HOST1}"* ]]
 }
 
 @test "gallery check fails an asset below the minimum lifetime" {

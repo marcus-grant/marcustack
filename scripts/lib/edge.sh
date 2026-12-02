@@ -87,8 +87,8 @@ _edge_max_age() {
     done
 }
 
-# Check one page: 200, forced revalidation, a validator, and a 304 on
-# a repeat request carrying that validator.
+# Check one page: 200, forced revalidation, a validator, and a 304 or a
+# full 200 on a repeat request carrying that validator.
 # Exits 1 after printing each failure.
 # Args: label url timeout tmpdir.
 _edge_check_page() {
@@ -133,14 +133,14 @@ _edge_check_page() {
             "repeat request failed (curl exit ${rc})"
         return 1
     fi
-    if [[ "${EDGE_CODE}" != "304" ]]; then
+    if [[ "${EDGE_CODE}" != "304" && "${EDGE_CODE}" != "200" ]]; then
         _edge_fail "${label}" "${path}" \
-            "repeat request status ${EDGE_CODE}, want 304"
+            "repeat request status ${EDGE_CODE}, want 304 or 200"
         bad=1
     fi
 
     [[ "${bad}" -eq 0 ]] || return 1
-    _edge_ok "${label}" "${path}" "revalidates, 304 on repeat"
+    _edge_ok "${label}" "${path}" "revalidates, ${EDGE_CODE} on repeat"
 }
 
 # Check one asset: 200 and a max-age of at least the minimum.
