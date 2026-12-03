@@ -209,3 +209,308 @@ teardown() {
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"rclone_stall_seconds"* ]]
 }
+
+# Insert raw text after the [deploy] header of the test config.
+add_deploy() {
+    printf '%s\n' "$1" >"${TEST_TMP}/ins"
+    sed -i "/^\[deploy\]/r ${TEST_TMP}/ins" "${TEST_TMP}/config.toml"
+}
+
+@test "load_config leaves gallery_urls empty when absent" {
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -eq 0 ]]
+    load_config "${TEST_TMP}/config.toml"
+    [[ -z "$CFG_GALLERY_URLS" ]]
+}
+
+@test "load_config exposes gallery_urls newline-separated in order" {
+    add_deploy 'gallery_urls = ["https://a.example.b-cdn.net/gallery/", "https://a.example.b-cdn.net/galleries/"]'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    mapfile -t urls <<<"${CFG_GALLERY_URLS}"
+    [[ "${#urls[@]}" -eq 2 ]]
+    [[ "${urls[0]}" == "https://a.example.b-cdn.net/gallery/" ]]
+    [[ "${urls[1]}" == "https://a.example.b-cdn.net/galleries/" ]]
+}
+
+@test "load_config accepts gallery_urls without spaces and a trailing comma" {
+    add_deploy 'gallery_urls = ["https://a.example.b-cdn.net/g/","https://b.example.b-cdn.net/h/",]'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    mapfile -t urls <<<"${CFG_GALLERY_URLS}"
+    [[ "${#urls[@]}" -eq 2 ]]
+    [[ "${urls[1]}" == "https://b.example.b-cdn.net/h/" ]]
+}
+
+@test "load_config ignores gallery_urls in another table" {
+    printf '[other]\ngallery_urls = ["http://bad"]\n' >>"${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ -z "$CFG_GALLERY_URLS" ]]
+}
+
+@test "load_config fails naming an empty gallery_urls array" {
+    add_deploy 'gallery_urls = []'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+}
+
+@test "load_config fails naming a blank gallery_urls array" {
+    add_deploy 'gallery_urls = [ ]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+}
+
+# Assert gallery_urls loaded as exactly the given entries, in order.
+assert_urls() {
+    local -a got=()
+    local var=CFG_GALLERY_URLS
+    mapfile -t got <<<"${!var}"
+    [[ "${#got[@]}" -eq "$#" ]]
+    local i=0
+    for want in "$@"; do
+        [[ "${got[i]}" == "${want}" ]]
+        i=$((i + 1))
+    done
+}
+
+@test "load_config reads the live multi-line gallery_urls shape" {
+    add_deploy "$(printf 'gallery_urls = [\n    "https://a.example/gallery/",\n    "https://a.example/galleries/",\n]')"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/gallery/" "https://a.example/galleries/"
+}
+
+@test "load_config reads a tab-indented multi-line gallery_urls" {
+    add_deploy "$(printf 'gallery_urls = [\n\t"https://a.example/g/",\n\t"https://a.example/h/"\n\t]')"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/" "https://a.example/h/"
+}
+
+@test "load_config reads several values on one line of a multi-line array" {
+    add_deploy "$(printf 'gallery_urls = [\n  "https://a.example/g/", "https://a.example/h/",\n  "https://a.example/i/",\n]')"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/" "https://a.example/h/" \
+        "https://a.example/i/"
+}
+
+@test "load_config reads gallery_urls with blank lines inside" {
+    add_deploy "$(printf 'gallery_urls = [\n\n  "https://a.example/g/",\n\n  "https://a.example/h/",\n\n]')"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/" "https://a.example/h/"
+}
+
+@test "load_config skips comment lines and comments after values" {
+    add_deploy "$(printf 'gallery_urls = [ # first\n  # a comment line\n  "https://a.example/g/", # after value\n  "https://a.example/h/" # last, no comma\n]')"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/" "https://a.example/h/"
+}
+
+@test "load_config keeps a hash inside a quoted gallery_urls entry" {
+    add_deploy 'gallery_urls = ["https://a.example/#frag/"] # trailing'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/#frag/"
+}
+
+@test "load_config accepts trailing space and comment after a single-line ]" {
+    add_deploy 'gallery_urls = ["https://a.example/g/"]   # the gallery'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/"
+}
+
+@test "load_config accepts trailing space after a single-line ]" {
+    add_deploy 'gallery_urls = ["https://a.example/g/"]   '
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/"
+}
+
+@test "load_config accepts trailing space and comment after a multi-line ]" {
+    add_deploy "$(printf 'gallery_urls = [\n  "https://a.example/g/",\n]   # end')"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/"
+}
+
+@test "load_config accepts gallery_urls without spaces around =" {
+    add_deploy 'gallery_urls=["https://a.example/g/"]'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    assert_urls "https://a.example/g/"
+}
+
+@test "load_config fails naming an array unclosed at end of file" {
+    printf 'gallery_urls = [\n  "https://leak.example.b-cdn.net/g/",\n' \
+        >>"${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config fails naming an array unclosed before a table header" {
+    printf 'gallery_urls = [\n  "https://leak.example.b-cdn.net/g/",\n[other]\nk = 1\n' \
+        >>"${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config names position 2 for a non-string entry on line two" {
+    add_deploy "$(printf 'gallery_urls = [\n  "https://ok.example.b-cdn.net/g/",\n  https://leak.example.b-cdn.net/g/,\n]')"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" == *"2"* ]]
+    [[ "$output" != *"leak.example"* ]]
+    [[ "$output" != *"ok.example"* ]]
+}
+
+@test "load_config fails naming an empty multi-line gallery_urls" {
+    add_deploy "$(printf 'gallery_urls = [\n]')"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+}
+
+@test "load_config fails naming a comment-only gallery_urls array" {
+    add_deploy "$(printf 'gallery_urls = [\n  # "https://leak.example.b-cdn.net/g/",\n]')"
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config fails naming content after the closing bracket" {
+    add_deploy 'gallery_urls = ["https://leak.example.b-cdn.net/g/"] junk'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config ignores a multi-line gallery_urls in another table" {
+    printf '[other]\ngallery_urls = [\n  "http://leak.example.b-cdn.net/"\n]\n' \
+        >>"${TEST_TMP}/config.toml"
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ -z "$CFG_GALLERY_URLS" ]]
+}
+
+@test "load_config fails naming an empty-valued gallery_urls" {
+    add_deploy 'gallery_urls ='
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+}
+
+@test "load_config rejects an http gallery_urls entry by position" {
+    add_deploy 'gallery_urls = ["https://ok.example.b-cdn.net/g/", "http://leak.example.b-cdn.net/g/"]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" == *"2"* ]]
+    [[ "$output" != *"leak.example"* ]]
+    [[ "$output" != *"ok.example"* ]]
+}
+
+@test "load_config rejects a gallery_urls entry without trailing slash" {
+    add_deploy 'gallery_urls = ["https://ok.example.b-cdn.net/g/", "https://leak.example.b-cdn.net/g"]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" == *"2"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config rejects an unquoted gallery_urls entry" {
+    add_deploy 'gallery_urls = [https://leak.example.b-cdn.net/g/]'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config rejects a scalar gallery_urls without leaking" {
+    add_deploy 'gallery_urls = "https://leak.example.b-cdn.net/g/"'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"gallery_urls"* ]]
+    [[ "$output" != *"leak.example"* ]]
+}
+
+@test "load_config defaults the edge keys when absent" {
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_EDGE_ASSET_MIN_AGE" == "86400" ]]
+    [[ "$CFG_EDGE_TIMEOUT_SECONDS" == "15" ]]
+}
+
+@test "load_config exposes edge_asset_min_age when set" {
+    add_deploy 'edge_asset_min_age = 3600'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_EDGE_ASSET_MIN_AGE" == "3600" ]]
+}
+
+@test "load_config exposes edge_timeout_seconds when set" {
+    add_deploy 'edge_timeout_seconds = 5'
+    source scripts/lib/config.sh
+    load_config "${TEST_TMP}/config.toml"
+    [[ "$CFG_EDGE_TIMEOUT_SECONDS" == "5" ]]
+}
+
+@test "load_config fails naming a zero edge_asset_min_age" {
+    add_deploy 'edge_asset_min_age = 0'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_asset_min_age"* ]]
+}
+
+@test "load_config fails naming a non-integer edge_asset_min_age" {
+    add_deploy 'edge_asset_min_age = abc'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_asset_min_age"* ]]
+}
+
+@test "load_config fails naming a zero edge_timeout_seconds" {
+    add_deploy 'edge_timeout_seconds = 0'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_timeout_seconds"* ]]
+}
+
+@test "load_config fails naming a non-integer edge_timeout_seconds" {
+    add_deploy 'edge_timeout_seconds = 1.5'
+    source scripts/lib/config.sh
+    run load_config "${TEST_TMP}/config.toml"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"edge_timeout_seconds"* ]]
+}

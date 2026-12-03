@@ -55,3 +55,18 @@ site_zone = "your-site-zone"
 # Optional; rclone when absent.
 # curl is deprecated, kept only while Bunny's S3 API is a preview.
 # site_transport = "rclone"
+# Public base URLs of the gallery, each with its gallery prefix.
+# Optional; read only by the edge check.
+# An array of strings, on one line or several, each starting with
+# https:// and ending with /. Comments are allowed inside it.
+# gallery_urls = [
+#     "https://a.example/gallery/",
+#     "https://a.example/galleries/",
+# ]
+# Minimum max-age in seconds the edge check accepts on a
+# content-addressed asset.
+# Optional; 86400 when absent. Read only by the edge check.
+# edge_asset_min_age = 86400
+# Seconds each edge check request may take before it is abandoned.
+# Optional; 15 when absent. Read only by the edge check.
+# edge_timeout_seconds = 15

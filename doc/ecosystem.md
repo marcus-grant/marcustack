@@ -25,12 +25,15 @@ Next, in order:
 - **personal-site** / **personal-site-content** (11ty):
   - renderer and content, `marcusgrant.se`.
   - Bootstrapped, parked.
+  - Its MVP is static-only and CDN-only.
+  - Micropub is deferred, since it needs compute.
+    - It is planned in personal-site's own docs.
 - **normpic** (Python): produces photo copy manifests and symlink trees.
   - `v0.1.1` published, contract frozen.
   - Parked.
 - **galleria** (Python): static gallery generator, consumes normpic manifests.
   - `v0.0.6` released; the live gallery serves `v0.0.5` output.
-  - The `v0.0.6` pin waits for the HTML revalidation rule.
+  - The HTML revalidation rule is live; the `v0.0.6` pin is next.
   - Stops at local output.
 - **retro-theme** (CSS):
   - shared design system, PicoCSS base.
@@ -138,13 +141,14 @@ It was retired deliberately when the site zone moved to S3.
 - Two zones total, shared by every gallery collection;
   - each collection is a subtree keyed by collection name.
   - Zone-per-gallery is rejected as needless.
-- Edge rules on the site pull zone, both collection-generic:
+- Edge rules on the site pull zone, all collection-generic:
   - 302 `*/pics/*/original/*` and `*/pics/*/display/*` to the pics pull zone,
     - full path preserved.
   - 301 `*/gallery/*` & `*/galleries/*` without extension to closed-slash form.
     - Paths already ending in `/` are excluded.
     - The target is `%{Path.0-}/`, and `%{Path.0-}` drops a trailing slash,
       - so without that exclusion the slash form redirects to itself and loops.
+  - HTML revalidation, in full under "HTML revalidation at the edge".
   - Trap, learned live:
     - rule conditions match the full URL including hostname,
       - so a bare `*.*` negation matches every request via the hostname's dots.
@@ -152,7 +156,7 @@ It was retired deliberately when the site zone moved to S3.
 
 ### HTML revalidation at the edge
 
-Settled, not yet live at the edge.
+Live, and verified with `just edge-check`.
 
 - Content-addressed artifacts are immutable and cache long.
   - A new build means a new name.
@@ -161,6 +165,36 @@ Settled, not yet live at the edge.
 - Observed when the site zone moved:
   - the edge was still serving pages older than the deployed build,
   - until the pull zone's cache was purged.
+
+The rule, third on the site pull zone, in full:
+
+```
+3 Revalidate gallery HTML
+
+Actions
+  Override Cache Time            0
+  Override Browser Cache Time    0
+
+Conditions
+IF ALL
+  Condition matches ANY
+  Request URL
+    */gallery/*.html
+    */galleries/*.html
+    */gallery/*/
+    */galleries/*/
+```
+
+- Override Cache Time `0` makes the edge fetch HTML from storage on every request.
+  - So no page is ever served stale after a deploy.
+- Override Browser Cache Time `0` makes browsers revalidate before reusing a page.
+- Storage answers conditional requests with a full 200, never a 304.
+  - So every page view downloads the page in full.
+  - 304s return with edge caching of HTML,
+    - which waits for a purge-on-deploy stage.
+- Assets keep the pull zone's default lifetime of one day.
+- `just edge-check` verifies all of this, read-only,
+  - for every `gallery_urls` entry in the local config.
 
 ### Target architecture, recorded, ordering open
 

@@ -22,47 +22,6 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
-### HTML revalidation rule at the edge
-
-Must be live before the galleria v0.0.6 deploy.
-It is an edge rule in Bunny's interface, not a code change.
-Its full text is also written into `doc/ecosystem.md`,
-so the rule has a diff and a review.
-
-The rule, settled:
-
-- Content-addressed artifacts are immutable.
-  - A new build means a new name, so they cache for a long time.
-- HTML is the only mutable artifact.
-  - Same URL every build.
-  - It is also what names the immutable artifacts to fetch.
-- So HTML revalidates on every request, and everything else caches long.
-  - Revalidation over a fixed short lifetime:
-  - an unchanged page costs a returning visitor a 304,
-  - and a deploy shows up immediately.
-
-Why it is urgent now:
-
-- galleria v0.0.6 prunes superseded stylesheets.
-- The delete-mode sync then removes them from the zone.
-- A browser holding a page from before a deploy:
-  - fetches a stylesheet that is gone,
-  - and renders unstyled until it revalidates.
-
-Steps:
-
-- Observe current caching headers on one page and one asset.
-  - `Cache-Control`, `ETag` and `Last-Modified`.
-  - Revalidation only works if `ETag` or `Last-Modified` is sent.
-- Write the complete rule, and apply it as one unit.
-  - See "Changes with no diff" in `doc/QA.md`.
-- Verify by real requests:
-  - a page comes back marked for revalidation,
-  - a repeat request with its validator returns 304,
-  - an asset comes back with a long lifetime.
-- Cover both prefixes, `gallery/` and `galleries/`.
-  - Include trailing-slash URLs, which serve a page without `.html`.
-
 ### ft/output-modes
 
 marcustack's output gets two renderers over one event stream.
@@ -98,7 +57,7 @@ Acceptance is the galleria v0.0.6 deploy:
 
 - First pin `[galleria] version = "v0.0.6"`
   - in the live config and in `config.example.toml`.
-- The HTML revalidation rule must be live first.
+- After the deploy, `just edge-check` reports every line ok.
 - v0.0.6 is the first release that changes rendered output.
   - Rewritten pages and two new content-addressed stylesheets.
 - Observe, in both output modes:
@@ -198,6 +157,8 @@ would have caught the first failure and not the second.
   - one URL under each rendition kind.
 - Once it exists, it replaces the by-hand rung in `doc/QA.md`.
   - That rung is "Changes with no diff".
+- It builds on `scripts/lib/edge.sh` and `gallery_urls`.
+  - The revalidation checks already run there.
 
 ### Link verification
 
@@ -303,8 +264,53 @@ Its awk parser reads only the simplest TOML.
 - confstack replaces it later behind the same boundary.
 - Its place in the queue is open.
 
+### Purge on deploy
+
+The HTML revalidation rule makes the edge fetch every page from storage.
+Storage answers conditional requests with a full 200, never a 304.
+So every page view downloads the page in full.
+
+- The edge caches HTML again, and each deploy purges it.
+  - Bunny's purge API takes a path prefix, such as `gallery/*`.
+  - It needs the account API key, which marcustack does not hold yet.
+  - Secrets handling: the maintainer executes this one.
+- Pages and stylesheets stay strictly paired.
+  - No page may be served naming a stylesheet the deploy removed.
+  - Deploy order: new assets, then pages, then the purge.
+  - Superseded assets are deleted only after the purge.
+  - See "Deployment manifest and prune" for the retention window.
+- The rule then drops Override Cache Time.
+  - It keeps Override Browser Cache Time `0`.
+  - State the new rule in full; see "Changes with no diff".
+- `just edge-check` demands a 304 on repeat again.
+  - Today it accepts a 200, since storage never sends a 304.
+
+### Retire the galleries/ mirror
+
+Every deploy mirrors gallery pages to the legacy `galleries/` prefix.
+The maintainer watches its traffic for a few months first.
+
+- Decide from observed traffic whether `galleries/` can go.
+  - See "Post-MVP, dual-deploy migration" in `doc/ecosystem.md`.
+- On retirement:
+  - the deploy stops mirroring,
+  - its `gallery_urls` entry leaves the live config,
+  - edge rule patterns for `galleries/` are restated without it.
+
 ## Project housekeeping
 
 - Restructure `doc/` into topic subdirectories
   when the flat shape stops scaling.
   Trigger: more than ~5 files, or two clearly distinct topic clusters emerge.
+- File headers and license consistency.
+  - New files carry a header block below the shebang:
+    - a short description,
+    - `Author: Marcus Grant`,
+    - `Created: YYYY-MM-DD`,
+    - `License: AGPL-3.0-or-later`.
+  - Older scripts and tests carry none yet.
+  - `LICENSE`, `README.md` and the conventions above say GPL-3.0.
+  - Reconcile all of them on AGPL-3.0-or-later.
+- Config readers disagree on `key=value` without spaces.
+  - `_cfg_array_raw` reads it; `_cfg_get` does not.
+  - Align them, or let the Python loader settle it.
