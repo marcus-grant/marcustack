@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Upload the site tree to the two Bunny storage zones over HTTP.
 # Zone listing gives per-file SHA256; unchanged files are skipped.
+# Sources output.sh, next to it, for output_emit. Its lines never name
+# a zone, a host or a storage URL.
+
+# shellcheck source=scripts/lib/output.sh
+source "${BASH_SOURCE[0]%/*}/output.sh"
 
 # List one remote directory as "sha256  name" lines, files only.
 # Args: hdr_file host zone path stall_seconds.
@@ -16,7 +21,8 @@ _bunny_ls() {
         --header @"${hdr}" \
         "https://${host}/${zone}/${path}/")" || rc=$?
     if [[ "${rc}" -ne 0 || "${code}" != "200" ]]; then
-        echo "listing failed (${code:-curl ${rc}}): ${path}" >&2
+        output_emit upload failure \
+            "listing failed (${code:-curl ${rc}}): ${path}"
         rm -f "${body}"
         return 1
     fi
@@ -24,7 +30,7 @@ _bunny_ls() {
              | "\(.Checksum // "-")  \(.ObjectName)"' <"${body}" || rc=$?
     rm -f "${body}"
     if [[ "${rc}" -ne 0 ]]; then
-        echo "listing unreadable: ${path}" >&2
+        output_emit upload failure "listing unreadable: ${path}"
         return 1
     fi
 }
@@ -40,7 +46,7 @@ _bunny_put() {
         --header @"${hdr}" --upload-file "${lfile}" \
         "https://${host}/${zone}/${rpath}")"
     if [[ "${code}" != "201" ]]; then
-        echo "upload failed (${code}): ${rpath}" >&2
+        output_emit upload failure "upload failed (${code}): ${rpath}"
         return 1
     fi
 }
@@ -55,7 +61,7 @@ _bunny_rm() {
         --header @"${hdr}" \
         "https://${host}/${zone}/${rpath}")"
     if [[ "${code}" != "200" ]]; then
-        echo "delete failed (${code}): ${rpath}" >&2
+        output_emit upload failure "delete failed (${code}): ${rpath}"
         return 1
     fi
 }
@@ -119,19 +125,21 @@ _upload_dir() {
         rc=1
     elif ! upload_plan_dir "${ldir}" "${listing}" \
         "${skip}" "${exclude}" >"${plan}"; then
-        echo "upload ${rdir}: planning failed" >&2
+        output_emit upload failure "${rdir}: planning failed"
         rc=1
     else
         puts="$(grep -c '^put ' "${plan}" || true)"
         dels="$(grep -c '^del ' "${plan}" || true)"
         skips="$(grep -c '^skip ' "${plan}" || true)"
         total=$((puts + dels))
-        echo "upload ${rdir}: put ${puts}, del ${dels}, skip ${skips}" >&2
+        output_emit upload info \
+            "${rdir}: put ${puts}, del ${dels}, skip ${skips}"
         while read -r action name; do
             case "${action}" in
             put)
                 i=$((i + 1))
-                echo "upload ${rdir}: put ${i}/${total} ${name}" >&2
+                output_emit upload info \
+                    "${rdir}: put ${i}/${total} ${name}"
                 _bunny_put "${hdr}" "${host}" "${zone}" \
                     "${rdir}/${name}" "${ldir}/${name}" "${stall}" ||
                     {
@@ -141,7 +149,8 @@ _upload_dir() {
                 ;;
             del)
                 i=$((i + 1))
-                echo "upload ${rdir}: del ${i}/${total} ${name}" >&2
+                output_emit upload info \
+                    "${rdir}: del ${i}/${total} ${name}"
                 _bunny_rm "${hdr}" "${host}" "${zone}" \
                     "${rdir}/${name}" "${stall}" ||
                     {
@@ -167,7 +176,7 @@ upload_pics() {
     local stall="$6"
     local pics="${site}/pics/${collection}"
     if [[ ! -r "${hdr}" ]]; then
-        echo "header file not readable: ${hdr}" >&2
+        output_emit upload failure "header file not readable: ${hdr}"
         return 1
     fi
     local kind
@@ -190,7 +199,7 @@ upload_site_curl() {
     local stall="$6"
     local pics="${site}/pics/${collection}"
     if [[ ! -r "${hdr}" ]]; then
-        echo "header file not readable: ${hdr}" >&2
+        output_emit upload failure "header file not readable: ${hdr}"
         return 1
     fi
     local kind
@@ -212,15 +221,53 @@ upload_site_curl() {
     done
 }
 
-# Run rclone with the site zone name replaced in all its output.
-# Args: site_zone rclone_args...
-# rclone's stdout and stderr both go to stderr, filtered.
+# Remove a temp log file, then re-raise the signal that interrupted
+# the sync with its default action.
+# Args: log_file signal.
+_rclone_signal_cleanup() {
+    rm -f "$1"
+    trap - INT TERM
+    kill -s "$2" "${BASHPID}"
+}
+
+# Run rclone with the site zone name replaced in the output it logs.
+# Args: site_zone subcommand rclone_args...
+# The flags follow OUTPUT_MODE.
+# Log renderer: -v --stats 0, all output through the zone filter to
+# stderr.
+# Terminal renderer: --progress, whose block goes to stderr
+# unfiltered so it draws live. Everything else rclone logs, and its
+# own stderr, goes to a 0600 temp file under /tmp, which is filtered
+# to stderr after the sync and removed on every exit path, signals
+# included. Without a temp file nothing could be kept off the screen,
+# so a failing mktemp falls back to the log renderer's invocation.
 # Exits with rclone's status, not the filter's.
 _rclone_redacted() {
-    local zone="$1"
-    shift
-    rclone "$@" 2>&1 | sed "s|${zone}|<site-zone>|g" >&2
-    return "${PIPESTATUS[0]}"
+    local zone="$1" cmd="$2" logf=""
+    shift 2
+    if [[ "${OUTPUT_MODE}" == "terminal" ]]; then
+        logf="$(mktemp /tmp/marcustack-rclone.XXXXXX 2>/dev/null)" ||
+            logf=""
+    fi
+    if [[ -z "${logf}" ]]; then
+        rclone "${cmd}" -v --stats 0 "$@" 2>&1 |
+            sed "s|${zone}|<site-zone>|g" >&2
+        return "${PIPESTATUS[0]}"
+    fi
+    local rc=0 saved
+    saved="$(trap -p INT TERM)"
+    trap '_rclone_signal_cleanup "${logf}" INT' INT
+    trap '_rclone_signal_cleanup "${logf}" TERM' TERM
+    # shellcheck disable=SC2094 # rclone logs to the file and its own
+    # stderr is appended to the same file on purpose, to keep both
+    # off the screen until the filter has run.
+    rclone "${cmd}" --progress --log-file "${logf}" "$@" >&2 2>>"${logf}" ||
+        rc=$?
+    sed "s|${zone}|<site-zone>|g" <"${logf}" >&2
+    rm -f "${logf}"
+    trap - INT TERM
+    [[ -z "${saved}" ]] || eval "${saved}"
+    return "${rc}"
 }
 
 # Check rclone is installed, then that its config file is readable.
@@ -230,11 +277,11 @@ _rclone_redacted() {
 _rclone_precheck() {
     local conf="$1"
     if ! command -v rclone >/dev/null 2>&1; then
-        echo "rclone not found on PATH" >&2
+        output_emit upload failure "rclone not found on PATH"
         return 1
     fi
     if [[ ! -r "${conf}" ]]; then
-        echo "rclone config not readable: ${conf}" >&2
+        output_emit upload failure "rclone config not readable: ${conf}"
         return 1
     fi
 }
@@ -287,7 +334,7 @@ upload_site() {
     rclone) _rclone_precheck "${conf}" || return 1 ;;
     curl) ;;
     *)
-        echo "unknown site transport: ${transport}" >&2
+        output_emit upload failure "unknown site transport: ${transport}"
         return 1
         ;;
     esac
@@ -296,7 +343,7 @@ upload_site() {
     local hdr
     for hdr in "${hdrs[@]}"; do
         if [[ ! -r "${hdr}" ]]; then
-            echo "header file not readable: ${hdr}" >&2
+            output_emit upload failure "header file not readable: ${hdr}"
             return 1
         fi
     done

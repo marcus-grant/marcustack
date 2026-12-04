@@ -4,6 +4,12 @@
 setup() {
     TEST_TMP="$(mktemp -d)"
     export TEST_TMP
+    TS="2026-12-03T10:20:30Z"
+    mkdir -p "${TEST_TMP}/datebin"
+    printf '#!/bin/bash\nprintf "%s\\n"\n' "${TS}" \
+        >"${TEST_TMP}/datebin/date"
+    chmod +x "${TEST_TMP}/datebin/date"
+    PATH="${TEST_TMP}/datebin:${PATH}"
     source scripts/lib/upload.sh
     mkdir -p "${TEST_TMP}/local"
     echo alpha >"${TEST_TMP}/local/a.jpg"
@@ -332,8 +338,7 @@ stub_halves_for_transport() {
 
 @test "upload_site rclone fails naming rclone when it is not on PATH" {
     stub_halves_for_transport
-    mkdir -p "${TEST_TMP}/nobin"
-    PATH="${TEST_TMP}/nobin" run upload_site "${TEST_TMP}/p.hdr" \
+    PATH="${TEST_TMP}/datebin" run upload_site "${TEST_TMP}/p.hdr" \
         "${TEST_TMP}/s.hdr" host pz sz /site c 7 rclone \
         "${TEST_TMP}/r.conf" 5
     [[ "$status" -ne 0 ]]
@@ -461,16 +466,16 @@ progress_scenario() {
     progress_scenario
     run _upload_dir hdr host zone "${TEST_TMP}/local" rdir 0 0 7
     [[ "$status" -eq 0 ]]
-    [[ "${lines[0]}" == "upload rdir: put 1, del 1, skip 1" ]]
+    [[ "${lines[0]}" == "${TS} upload info rdir: put 1, del 1, skip 1" ]]
 }
 
 @test "_upload_dir numbers transfers in plan order" {
     progress_scenario
     run _upload_dir hdr host zone "${TEST_TMP}/local" rdir 0 0 7
     [[ "${#lines[@]}" -eq 5 ]]
-    [[ "${lines[1]}" == "upload rdir: put 1/2 b.jpg" ]]
+    [[ "${lines[1]}" == "${TS} upload info rdir: put 1/2 b.jpg" ]]
     [[ "${lines[2]}" == "did put b.jpg" ]]
-    [[ "${lines[3]}" == "upload rdir: del 2/2 gone.jpg" ]]
+    [[ "${lines[3]}" == "${TS} upload info rdir: del 2/2 gone.jpg" ]]
     [[ "${lines[4]}" == "did del gone.jpg" ]]
 }
 
@@ -482,7 +487,7 @@ progress_scenario() {
     } >"${LISTING}"
     run _upload_dir hdr host zone "${TEST_TMP}/local" rdir 0 0 7
     [[ "$status" -eq 0 ]]
-    [[ "$output" == "upload rdir: put 0, del 0, skip 2" ]]
+    [[ "$output" == "${TS} upload info rdir: put 0, del 0, skip 2" ]]
 }
 
 @test "_upload_dir prints a filename containing a space whole" {
@@ -491,7 +496,7 @@ progress_scenario() {
     _bunny_ls() { :; }
     _bunny_put() { :; }
     run _upload_dir hdr host zone "${TEST_TMP}/sp" rdir 0 0 7
-    [[ "${lines[1]}" == "upload rdir: put 1/1 my pic.jpg" ]]
+    [[ "${lines[1]}" == "${TS} upload info rdir: put 1/1 my pic.jpg" ]]
 }
 
 @test "_upload_dir prints no transfer line after a failed put" {
@@ -499,14 +504,14 @@ progress_scenario() {
     _bunny_put() { return 1; }
     run _upload_dir hdr host zone "${TEST_TMP}/local" rdir 0 0 7
     [[ "$status" -ne 0 ]]
-    [[ "${lines[-1]}" == "upload rdir: put 1/2 a.jpg" ]]
+    [[ "${lines[-1]}" == "${TS} upload info rdir: put 1/2 a.jpg" ]]
     [[ "$output" != *"2/2"* ]]
 }
 
 @test "_upload_dir output never contains the host or zone" {
     progress_scenario
     run _upload_dir hdr secrethost secretzone "${TEST_TMP}/local" rdir 0 0 7
-    [[ "$output" == *"upload rdir:"* ]]
+    [[ "$output" == *"upload info rdir:"* ]]
     [[ "$output" != *"secrethost"* ]]
     [[ "$output" != *"secretzone"* ]]
 }
@@ -518,7 +523,7 @@ progress_scenario() {
     _bunny_rm() { echo called >>"${TEST_TMP}/called"; }
     run _upload_dir hdr host zone "${TEST_TMP}/local" rdir 0 0 7
     [[ "$status" -ne 0 ]]
-    [[ "$output" == *"upload rdir: planning failed"* ]]
+    [[ "$output" == *"${TS} upload failure rdir: planning failed"* ]]
     [[ ! -e "${TEST_TMP}/called" ]]
 }
 
@@ -537,9 +542,8 @@ progress_scenario() {
 }
 
 @test "upload_site_rclone fails naming rclone when it is not installed" {
-    mkdir -p "${TEST_TMP}/nobin"
     touch "${TEST_TMP}/rclone.conf"
-    PATH="${TEST_TMP}/nobin" run upload_site_rclone \
+    PATH="${TEST_TMP}/datebin" run upload_site_rclone \
         "${TEST_TMP}/rclone.conf" sz /site c 10
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"rclone not found on PATH"* ]]
@@ -572,7 +576,7 @@ STUB
     touch "${TEST_TMP}/rclone.conf"
     run upload_site_rclone "${TEST_TMP}/rclone.conf" sz /site c 7
     [[ "$status" -eq 0 ]]
-    local f="sync --checksum --config ${TEST_TMP}/rclone.conf"
+    local f="sync -v --stats 0 --checksum --config ${TEST_TMP}/rclone.conf"
     f+=" --contimeout 7s --timeout 7s"
     printf '%s\n' \
         "${f} /site/pics/c/preview site:sz/pics/c/preview" \
@@ -600,4 +604,100 @@ STUB
     [[ "$status" -eq 0 ]]
     [[ "$output" != *"secret-zone"* ]]
     [[ "$output" == *'Put "http://h/<site-zone>/x"'* ]]
+}
+
+@test "upload.sh sources output.sh itself" {
+    run bash -c 'source scripts/lib/upload.sh && declare -F output_emit'
+    [[ "$status" -eq 0 ]]
+}
+
+@test "_bunny_ls reports a failed listing as one failure line" {
+    make_curl_stub
+    STUB_CODE=401 run _bunny_ls hdr secrethost secretzone some/path 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == "${TS} upload failure listing failed (401): some/path" ]]
+}
+
+@test "_bunny_ls reports an unreadable listing as a failure line" {
+    make_curl_stub
+    STUB_CODE=200 STUB_BODY='not json' \
+        run _bunny_ls hdr secrethost secretzone some/path 7
+    [[ "$status" -ne 0 ]]
+    [[ "${lines[-1]}" == \
+        "${TS} upload failure listing unreadable: some/path" ]]
+}
+
+@test "_bunny_put reports a failed put as one failure line" {
+    make_curl_stub
+    STUB_CODE=500 run _bunny_put hdr secrethost secretzone rp \
+        "${TEST_TMP}/local/a.jpg" 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == "${TS} upload failure upload failed (500): rp" ]]
+}
+
+@test "_bunny_rm reports a failed delete as one failure line" {
+    make_curl_stub
+    STUB_CODE=500 run _bunny_rm hdr secrethost secretzone rp 7
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == "${TS} upload failure delete failed (500): rp" ]]
+}
+
+@test "every unreadable header file is one failure line naming its path" {
+    stub_upload_dir
+    touch "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr"
+    local want="${TS} upload failure header file not readable:"
+    want+=" ${TEST_TMP}/missing.hdr"
+    run upload_pics "${TEST_TMP}/missing.hdr" host pz /site c 7
+    [[ "$output" == "${want}" ]]
+    run upload_site_curl "${TEST_TMP}/missing.hdr" host sz /site c 7
+    [[ "$output" == "${want}" ]]
+    run upload_site "${TEST_TMP}/missing.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 curl "${TEST_TMP}/r.conf" 5
+    [[ "$output" == "${want}" ]]
+}
+
+@test "rclone precheck failures are one failure line each" {
+    touch "${TEST_TMP}/rclone.conf"
+    PATH="${TEST_TMP}/datebin" run upload_site_rclone \
+        "${TEST_TMP}/rclone.conf" sz /site c 10
+    [[ "$output" == "${TS} upload failure rclone not found on PATH" ]]
+    make_rclone_stub
+    run upload_site_rclone "${TEST_TMP}/missing.conf" sz /site c 10
+    local want="${TS} upload failure rclone config not readable:"
+    want+=" ${TEST_TMP}/missing.conf"
+    [[ "$output" == "${want}" ]]
+}
+
+@test "an unknown transport is one failure line naming it" {
+    stub_halves_for_transport
+    run upload_site "${TEST_TMP}/p.hdr" "${TEST_TMP}/s.hdr" host \
+        pz sz /site c 7 ftp "${TEST_TMP}/r.conf" 5
+    [[ "$output" == "${TS} upload failure unknown site transport: ftp" ]]
+}
+
+@test "upload lines carry no ESC byte, zone or host in any failure" {
+    make_curl_stub
+    local all=""
+    STUB_CODE=500 run _upload_dir hdr secrethost secretzone \
+        "${TEST_TMP}/local" rdir 0 0 7
+    all+="${output}"
+    STUB_CODE=200 STUB_BODY='[]' run _upload_dir hdr secrethost \
+        secretzone "${TEST_TMP}/local" rdir 0 0 7
+    [[ "${output}" == *"upload info rdir: put 0"* ||
+        "${output}" == *"upload info rdir: put 2"* ]]
+    all+="${output}"
+    STUB_CODE=500 run _bunny_rm hdr secrethost secretzone rp 7
+    all+="${output}"
+    STUB_CODE=500 run _bunny_put hdr secrethost secretzone rp \
+        "${TEST_TMP}/local/a.jpg" 7
+    all+="${output}"
+    run upload_site "${TEST_TMP}/missing.hdr" "${TEST_TMP}/s.hdr" \
+        secrethost secretpics secretzone /site c 7 curl \
+        "${TEST_TMP}/r.conf" 5
+    all+="${output}"
+    [[ -n "${all}" ]]
+    [[ "${all}" != *$'\033'* ]]
+    [[ "${all}" != *"secrethost"* ]]
+    [[ "${all}" != *"secretzone"* ]]
+    [[ "${all}" != *"secretpics"* ]]
 }
