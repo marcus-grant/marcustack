@@ -139,9 +139,32 @@ emit_run() {
     [ "${#output}" -eq $((${#longest} + 8)) ]
 }
 
+@test "empty detail leaves no trailing space in either renderer" {
+    output_init 0
+    emit_run upload start
+    [ "${output}" = "2026-12-03T10:20:30Z upload start" ]
+    output_init 1 1
+    emit_run upload start
+    [ "${output}" = "$(printf '%-16s start' upload)" ]
+}
+
 @test "mode follows the fd 2 input" {
     output_init 1
     [ "${OUTPUT_MODE}" = "terminal" ]
     output_init 0
     [ "${OUTPUT_MODE}" = "log" ]
+}
+
+@test "stage.sh sources output.sh itself" {
+    run bash -c 'source scripts/lib/stage.sh && declare -F output_emit'
+    [ "${status}" -eq 0 ]
+}
+
+@test "sourcing output.sh again keeps the chosen mode and colour" {
+    output_init 1 0
+    source scripts/lib/output.sh
+    [ "${OUTPUT_MODE}" = "terminal" ]
+    [ "${OUTPUT_COLOR}" = "1" ]
+    emit_run galleria success "ok"
+    [[ "${output}" == *$'\033<C2>success\033<R>'* ]]
 }

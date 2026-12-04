@@ -7,6 +7,10 @@
 # Created: 2026-12-03
 # License: AGPL-3.0-or-later
 
+# Load guard: a second source must not reset the chosen renderer.
+[[ -z "${_OUTPUT_LOADED:-}" ]] || return 0
+_OUTPUT_LOADED=1
+
 # Width of the stage column in terminal mode: the longest stage name
 # pipeline.sh runs today, normpic-original.
 OUTPUT_STAGE_WIDTH=16
@@ -52,10 +56,11 @@ output_init() {
 output_emit() {
     local stage="$1" status="$2"
     shift 2
-    local detail="$*"
+    local detail="$*" sep=" "
+    [[ -n "${detail}" ]] || sep=""
     if [[ "${OUTPUT_MODE}" == "log" ]]; then
-        printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            "${stage}" "${status}" "${detail}" >&2
+        printf '%s %s %s%s%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            "${stage}" "${status}" "${sep}" "${detail}" >&2
         return 0
     fi
     local paint="" reset=""
@@ -63,6 +68,6 @@ output_emit() {
         paint="${_OUTPUT_PAINT[${status}]}"
         reset="${_OUTPUT_RESET}"
     fi
-    printf '%-*s %s%s%s %s\n' "${OUTPUT_STAGE_WIDTH}" "${stage}" \
-        "${paint}" "${status}" "${reset}" "${detail}" >&2
+    printf '%-*s %s%s%s%s%s\n' "${OUTPUT_STAGE_WIDTH}" "${stage}" \
+        "${paint}" "${status}" "${reset}" "${sep}" "${detail}" >&2
 }
