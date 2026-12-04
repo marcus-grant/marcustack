@@ -576,7 +576,7 @@ STUB
     touch "${TEST_TMP}/rclone.conf"
     run upload_site_rclone "${TEST_TMP}/rclone.conf" sz /site c 7
     [[ "$status" -eq 0 ]]
-    local f="sync --checksum --config ${TEST_TMP}/rclone.conf"
+    local f="sync -v --stats 0 --checksum --config ${TEST_TMP}/rclone.conf"
     f+=" --contimeout 7s --timeout 7s"
     printf '%s\n' \
         "${f} /site/pics/c/preview site:sz/pics/c/preview" \

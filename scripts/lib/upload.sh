@@ -221,15 +221,53 @@ upload_site_curl() {
     done
 }
 
-# Run rclone with the site zone name replaced in all its output.
-# Args: site_zone rclone_args...
-# rclone's stdout and stderr both go to stderr, filtered.
+# Remove a temp log file, then re-raise the signal that interrupted
+# the sync with its default action.
+# Args: log_file signal.
+_rclone_signal_cleanup() {
+    rm -f "$1"
+    trap - INT TERM
+    kill -s "$2" "${BASHPID}"
+}
+
+# Run rclone with the site zone name replaced in the output it logs.
+# Args: site_zone subcommand rclone_args...
+# The flags follow OUTPUT_MODE.
+# Log renderer: -v --stats 0, all output through the zone filter to
+# stderr.
+# Terminal renderer: --progress, whose block goes to stderr
+# unfiltered so it draws live. Everything else rclone logs, and its
+# own stderr, goes to a 0600 temp file under /tmp, which is filtered
+# to stderr after the sync and removed on every exit path, signals
+# included. Without a temp file nothing could be kept off the screen,
+# so a failing mktemp falls back to the log renderer's invocation.
 # Exits with rclone's status, not the filter's.
 _rclone_redacted() {
-    local zone="$1"
-    shift
-    rclone "$@" 2>&1 | sed "s|${zone}|<site-zone>|g" >&2
-    return "${PIPESTATUS[0]}"
+    local zone="$1" cmd="$2" logf=""
+    shift 2
+    if [[ "${OUTPUT_MODE}" == "terminal" ]]; then
+        logf="$(mktemp /tmp/marcustack-rclone.XXXXXX 2>/dev/null)" ||
+            logf=""
+    fi
+    if [[ -z "${logf}" ]]; then
+        rclone "${cmd}" -v --stats 0 "$@" 2>&1 |
+            sed "s|${zone}|<site-zone>|g" >&2
+        return "${PIPESTATUS[0]}"
+    fi
+    local rc=0 saved
+    saved="$(trap -p INT TERM)"
+    trap '_rclone_signal_cleanup "${logf}" INT' INT
+    trap '_rclone_signal_cleanup "${logf}" TERM' TERM
+    # shellcheck disable=SC2094 # rclone logs to the file and its own
+    # stderr is appended to the same file on purpose, to keep both
+    # off the screen until the filter has run.
+    rclone "${cmd}" --progress --log-file "${logf}" "$@" >&2 2>>"${logf}" ||
+        rc=$?
+    sed "s|${zone}|<site-zone>|g" <"${logf}" >&2
+    rm -f "${logf}"
+    trap - INT TERM
+    [[ -z "${saved}" ]] || eval "${saved}"
+    return "${rc}"
 }
 
 # Check rclone is installed, then that its config file is readable.
