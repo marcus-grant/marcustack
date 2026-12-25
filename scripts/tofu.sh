@@ -13,7 +13,9 @@ if [[ "$#" -ne 1 ]]; then
 fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+source "${REPO_ROOT}/scripts/lib/config.sh"
 source "${REPO_ROOT}/scripts/lib/tofu.sh"
 
-tofu_run "$1" "${REPO_ROOT}/tofu" \
-    "${XDG_CONFIG_HOME:-${HOME}/.config}/marcustack/tofu"
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/marcustack"
+tofu_run "$1" "${REPO_ROOT}/tofu" "${CONFIG_DIR}/tofu" \
+    "${MARCUSTACK_CONFIG:-${CONFIG_DIR}/config.toml}"

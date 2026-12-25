@@ -17,7 +17,9 @@ data "bunnynet_dns_zone" "main" {
 }
 
 resource "bunnynet_dns_record" "main" {
-  for_each = local.dns.records
+  for_each = {
+    for label, r in local.dns.records : label => r if r.type != "PullZone"
+  }
 
   zone     = data.bunnynet_dns_zone.main.id
   name     = each.value.name
@@ -27,4 +29,18 @@ resource "bunnynet_dns_record" "main" {
   priority = try(each.value.priority, null)
   flags    = try(each.value.flags, null)
   tag      = try(each.value.tag, null)
+}
+
+# Bunny stores the pull zone's name as the value of such a record.
+resource "bunnynet_dns_record" "pullzone" {
+  for_each = {
+    for label, r in local.dns.records : label => r if r.type == "PullZone"
+  }
+
+  zone        = data.bunnynet_dns_zone.main.id
+  name        = each.value.name
+  type        = each.value.type
+  value       = var.site_pullzone_name
+  pullzone_id = var.site_pullzone_id
+  ttl         = try(each.value.ttl, null)
 }

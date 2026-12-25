@@ -1,6 +1,10 @@
 {
   "zone": "marcusgrant.se",
   "records": {
+    "apex": {
+      "name": "",
+      "type": "PullZone"
+    },
     "atproto": {
       "name": "_atproto",
       "type": "TXT",
