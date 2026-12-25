@@ -478,6 +478,19 @@ with_path() {
     no_lookup
 }
 
+# --- the committed record file ---
+
+@test "dns-record.json is valid and holds only names marcustack owns" {
+    local file="tofu/dns-record.json"
+    [[ "$(jq '.records | length' "${file}")" -gt 0 ]]
+    run _dns_validate "${file}" "${NS}"
+    [[ "$status" -eq 0 ]]
+    run jq -r '.records[].name | select(
+        IN("", "www", "gallery", "_atproto") | not)' "${file}"
+    [[ "$status" -eq 0 ]]
+    [[ -z "$output" ]]
+}
+
 # --- no leaks ---
 
 @test "no run prints the zone, a name, a value or the nameserver" {

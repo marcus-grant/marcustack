@@ -1,0 +1,10 @@
+{
+  "zone": "marcusgrant.se",
+  "records": {
+    "atproto": {
+      "name": "_atproto",
+      "type": "TXT",
+      "value": "placeholder"
+    }
+  }
+}
