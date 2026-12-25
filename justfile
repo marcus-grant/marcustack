@@ -19,6 +19,7 @@ lint:
       scripts/lib/*.sh \
       scripts/pipeline.sh \
       scripts/edge-check.sh \
+      scripts/dns-check.sh \
       test/*.sh \
       test/*.bats
 
@@ -41,6 +42,10 @@ install-normpic:
 # Check the edge revalidates HTML and caches assets (read-only)
 edge-check:
     bash scripts/edge-check.sh
+
+# Check NAMESERVER serves every record in tofu/dns-record.json (read-only)
+dns-check NAMESERVER:
+    bash scripts/dns-check.sh "{{NAMESERVER}}"
 
 # Run the gallery pipeline
 pipeline *ARGS:
