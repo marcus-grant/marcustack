@@ -11,6 +11,7 @@ KEY="fake-api-key"
 PHRASE="fake-passphrase-0123"
 PZ_ID="4242"
 PZ_NAME="fake-pull-zone"
+PERSONAL="fake-personal-zone"
 
 setup() {
     TEST_TMP="$(mktemp -d)"
@@ -34,7 +35,8 @@ printf '%s\n' "$*" >>"${STUB_DIR}/calls"
 printf '%s\n' "$2 ${BUNNYNET_API_KEY-unset}" >>"${STUB_DIR}/keys"
 printf '%s\n' "${TF_ENCRYPTION-unset}" >"${STUB_DIR}/enc"
 printf '%s\n' "$2 ${TF_VAR_site_pullzone_id-unset}" \
-    "$2 ${TF_VAR_site_pullzone_name-unset}" >>"${STUB_DIR}/vars"
+    "$2 ${TF_VAR_site_pullzone_name-unset}" \
+    "$2 ${TF_VAR_personal_zone_name-unset}" >>"${STUB_DIR}/vars"
 compgen -e | grep -E '^TF_(LOG|CLI_ARGS)' >>"${STUB_DIR}/stray"
 if [[ "$2" == "show" ]]; then
     cat "${STUB_DIR}/plan.json"
@@ -49,7 +51,7 @@ STUB
     entry dev/api/bunny.net/api-key "${KEY}"
     entry dev/marcustack/tofu-state-passphrase "${PHRASE}"
     CONF="${TEST_TMP}/config.toml"
-    pullzone_config "${PZ_ID}" "${PZ_NAME}"
+    tofu_config "${PZ_ID}" "${PZ_NAME}" "${PERSONAL}"
     source scripts/lib/config.sh
     source scripts/lib/tofu.sh
 }
@@ -66,11 +68,12 @@ entry() {
     printf '%s\n' "$@" >"${file}"
 }
 
-# Write a config with the two pull zone keys.
-# Args: id name.
-pullzone_config() {
+# Write a config with the three [tofu] keys.
+# Args: pullzone_id pullzone_name personal_zone_name.
+tofu_config() {
     printf '[tofu]\nsite_pullzone_id = %s\nsite_pullzone_name = "%s"\n' \
         "$1" "$2" >"${CONF}"
+    printf 'personal_zone_name = "%s"\n' "$3" >>"${CONF}"
 }
 
 # Save a plan whose resources have the given action lists.
@@ -157,26 +160,35 @@ not_applied() {
     [[ "$(stat -c %a "${PLAN}")" == "600" ]]
 }
 
-@test "plan gets the pull zone from config and init does not" {
+@test "plan gets the zones from config and init does not" {
     run tofu_run init "${ROOT}" "${STORE}" "${CONF}"
     run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     [[ "$status" -eq 0 ]]
     run cat "${STUB_DIR}/vars"
     [[ "${lines[0]}" == "init unset" ]]
     [[ "${lines[1]}" == "init unset" ]]
-    [[ "${lines[2]}" == "plan ${PZ_ID}" ]]
-    [[ "${lines[3]}" == "plan ${PZ_NAME}" ]]
+    [[ "${lines[2]}" == "init unset" ]]
+    [[ "${lines[3]}" == "plan ${PZ_ID}" ]]
+    [[ "${lines[4]}" == "plan ${PZ_NAME}" ]]
+    [[ "${lines[5]}" == "plan ${PERSONAL}" ]]
 }
 
-@test "a missing or malformed pull zone key stops before pass" {
-    local id
+@test "a missing or malformed [tofu] key stops before pass" {
+    local id name
     for id in '""' '"abc"' '0' '"12;x"'; do
-        pullzone_config "${id}" "${PZ_NAME}"
+        tofu_config "${id}" "${PZ_NAME}" "${PERSONAL}"
         run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
         [[ "$status" -eq 1 ]]
         [[ "$output" == *"site_pullzone_id must be a number"* ]]
     done
-    pullzone_config "${PZ_ID}" "secret.b-cdn.net"
+    for name in "" "abc" "Secret-Zone" "secret_zone"; do
+        tofu_config "${PZ_ID}" "${PZ_NAME}" "${name}"
+        run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"personal_zone_name must be"* ]]
+        [[ "${output,,}" != *"secret"* ]]
+    done
+    tofu_config "${PZ_ID}" "secret.b-cdn.net" "${PERSONAL}"
     run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"site_pullzone_name must be"* ]]
@@ -314,4 +326,5 @@ not_applied() {
     [[ "${all}" != *"${PHRASE}"* ]]
     [[ "${all}" != *"secret_name"* ]]
     [[ "${all}" != *"${PZ_ID}"* && "${all}" != *"${PZ_NAME}"* ]]
+    [[ "${all}" != *"${PERSONAL}"* ]]
 }
