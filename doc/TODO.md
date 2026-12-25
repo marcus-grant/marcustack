@@ -22,6 +22,19 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
+### Gallery on its own hostname
+
+The galleries get the address `gallery.marcusgrant.se`.
+They keep the address they have today as well.
+
+- The hostname and its certificate go on the existing site pull zone.
+- A `gallery` record joins `tofu/dns-record.json`.
+- The bare hostname redirects to `gallery/wedding/`.
+  - Once personal-site is live, it redirects to `marcusgrant.se/gallery/`.
+    - That page lists the galleries.
+- `gallery_urls` in the local config gains the new address.
+  - `just edge-check` then covers it.
+
 ### Content staging for personal-site
 
 personal-site's renderer consumes `CONTENT_PATH` and nothing else.
@@ -40,6 +53,9 @@ Syncing content and deploying belong to marcustack.
   - Bunny zones cannot be renamed.
   - S3 access can only be enabled when a zone is created.
   - Decide the name before creating the zone.
+- Both zones are created through OpenTofu.
+- The apex record points at the pull zone, and `www` redirects to it.
+- Its HTML revalidates at the edge, as the gallery's does.
 
 ### Move OpenTofu state to Bunny storage
 
@@ -69,6 +85,23 @@ A machine without that state would try to create every record again.
 - `tofu init -migrate-state` copies the existing state across.
 - Secrets handling: the maintainer executes this one.
 
+### Decide how to secure the domain
+
+A discussion before any change.
+Nothing is decided yet.
+
+- DNSSEC is one topic.
+  - It signs the whole zone, records marcustack does not own included.
+  - A key mismatch at the registrar would stop every name resolving.
+  - So the change needs a way in that does not depend on the domain.
+
+### Set the real Bluesky identity
+
+The `_atproto` record holds a placeholder.
+
+- Replace its value with `did=` and the account's DID.
+- Apply it, then confirm that Bluesky accepts the handle.
+
 ### Richer CLI output
 
 Deferred. What `ft/output-modes` left undone.
@@ -76,7 +109,10 @@ Deferred. What `ft/output-modes` left undone.
 - Lines still printed directly, not through `output_emit`:
   - config loading errors, printed before `output_init` runs,
   - the two `STAGE_RUN_DIR` errors in `run_stage`,
-  - the edge check's own lines.
+  - the edge check's own lines,
+  - the DNS check's and the OpenTofu recipes' lines.
+- `--no-color` does not reach `check-jsonschema`.
+  - It still prints colour on a terminal.
 - rclone's log lines carry local time, while marcustack's are UTC.
   - In log mode, `--log-format date,time,UTC` would align them.
 - A `--verbose` flag that shows everything unfiltered.
