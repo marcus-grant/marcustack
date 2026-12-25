@@ -187,6 +187,19 @@ It was retired deliberately when the site zone moved to S3.
       - so a bare `*.*` negation matches every request via the hostname's dots.
     - Anchor negative patterns past the host: `*/gallery/*.*`.
 
+### The gallery on marcusgrant.se
+
+The site pull zone answers for `marcusgrant.se` as well as its own name.
+OpenTofu manages three things for that, in `tofu/`:
+
+- the apex DNS record, which points at the pull zone,
+- the hostname on the pull zone, with a managed certificate,
+- a 302 from the front page to `/gallery/wedding/`.
+  - It is temporary, until personal-site serves the front page.
+
+The pull zone itself, its settings and the rules above are not managed.
+Its number and name live in the local config, under `[tofu]`.
+
 ### Infrastructure under OpenTofu
 
 Bunny resources move under OpenTofu, in `tofu/`, one at a time.
@@ -208,7 +221,7 @@ The DNS for `marcusgrant.se` is on Bunny.
 - The canonical host is the apex, `https://marcusgrant.se`.
   - `www` redirects to it.
 - OpenTofu manages only marcustack's own records:
-  - the apex, `www`, `_atproto` and `gallery`.
+  - the apex, `www` and `_atproto`.
   - `tofu/dns-record.json` lists those that exist so far.
   - `just dns-check NAMESERVER` compares that list with live answers.
 - Everything else in the zone belongs to other systems.
@@ -271,10 +284,12 @@ IF ALL
   - one priced for heavy write-rarely assets,
   - one fast for HTML, JS, CSS, JSON, and light renditions.
   - Documented as a possibility, not scheduled.
-- The galleries go up on their own subdomain, `gallery.marcusgrant.se`.
-  - This happens first, before personal-site is live.
-  - personal-site's `/gallery/` page links to them.
-- The galleries' permanent home is open.
+- Each gallery's permanent home is `marcusgrant.se/gallery/COLLECTION/`.
+  - The wedding gallery is live there, ahead of personal-site.
+  - personal-site's `/gallery/` page lists the galleries.
+  - A subdomain was rejected: it added complexity and no benefit.
+- So one domain will serve both personal-site and the galleries.
+  - How requests are split between their zones is open.
 
 ### Post-MVP, dual-deploy migration
 
@@ -286,8 +301,7 @@ IF ALL
     - every deploy mirrors gallery pages to `galleries/COLLECTION/` on the site zone,
     - in delete mode.
   - The banner is not built yet.
-- The permanent home gets plain output, no banner.
-  - Where it is remains open.
+- The permanent home, on `marcusgrant.se`, gets plain output, no banner.
 - Legacy endpoint:
   - Same output with deprecation banner injected by script,
     - adds a fixed HTML snippet to the relevant HTML files.
