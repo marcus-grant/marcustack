@@ -41,6 +41,34 @@ Syncing content and deploying belong to marcustack.
   - S3 access can only be enabled when a zone is created.
   - Decide the name before creating the zone.
 
+### Move OpenTofu state to Bunny storage
+
+OpenTofu's state file records the ID of every resource it manages.
+It starts as one encrypted file under `~/.config/marcustack/`,
+on the maintainer's laptop.
+A machine without that state would try to create every record again.
+
+- Until this lands, only that laptop runs `tofu plan` or `tofu apply`.
+- Deferred, but not for long: tentatively three or four PRs from now.
+  - Its exact place in the queue is open.
+  - It lands before any second machine runs either command.
+    - That includes a CI/CD server.
+- The state moves to a private Bunny storage zone of its own.
+  - It uses OpenTofu's S3 backend.
+  - No pull zone is attached, so the state is never served publicly.
+  - OpenTofu still encrypts the state before uploading it.
+- Settle these before the zone holds the real state:
+  - Whether locking works.
+    - OpenTofu's S3 lock needs uploads that fail if the file exists.
+    - Bunny's S3 documentation does not list that for uploads.
+    - Test it with two simultaneous uploads to one unused name.
+      - Exactly one of them must succeed.
+    - If both succeed, only one machine may ever run `tofu apply`.
+  - How a backup copy is made before each apply.
+    - Bunny's S3 storage keeps no older versions of a file.
+- `tofu init -migrate-state` copies the existing state across.
+- Secrets handling: the maintainer executes this one.
+
 ### Richer CLI output
 
 Deferred. What `ft/output-modes` left undone.
