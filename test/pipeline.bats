@@ -109,13 +109,16 @@ pty_run() {
     }
     printf '#!/usr/bin/env bash\nprintf "\\033[1m"\n' >"${TEST_TMP}/bin/tput"
     chmod +x "${TEST_TMP}/bin/tput"
-    script -qec "bash '${REPO_ROOT}/scripts/pipeline.sh' $1" /dev/null
+    # /bin/sh reads no startup files, so the stubs stay first on PATH.
+    SHELL=/bin/sh script -qec \
+        "bash '${REPO_ROOT}/scripts/pipeline.sh' $1" /dev/null
 }
 
 @test "pipeline colours on a terminal and --no-color turns it off" {
     run pty_run ""
     [[ "$output" == *$'\033'* ]]
     run pty_run "--no-color"
+    grep -q '^normpic ' "${STUB_LOG}"
     [[ "$output" != *$'\033'* ]]
     [[ "$output" == *"pipeline"*"galleria v0.0.2"* ]]
 }

@@ -21,13 +21,16 @@ Queued work is in `doc/TODO.md`.
   - The site zone syncs over rclone; the pics zone uploads over curl.
 - **personal-site** / **personal-site-content** (11ty):
   - renderer and content, `marcusgrant.se`.
-  - Bootstrapped, parked.
+  - Active.
+  - marcustack builds and deploys it once it is ready.
+    - That stage does not exist yet.
   - Its MVP is static-only and CDN-only.
   - Micropub is deferred, since it needs compute.
     - It is planned in personal-site's own docs.
 - **normpic** (Python): produces photo copy manifests and symlink trees.
   - `v0.1.1` published, contract frozen.
-  - Parked.
+  - Active.
+  - Its next release, `v0.1.2`, is for the guest gallery.
 - **galleria** (Python): static gallery generator, consumes normpic manifests.
   - `v0.0.6` released, pinned, and serving the live gallery.
   - Stops at local output.
@@ -93,6 +96,40 @@ Bucket configuration and edge routing belong to marcustack.
 Galleria emits relative paths and knows nothing of buckets or
 hostnames.
 
+### personal-site and its content
+
+- personal-site's content unit is a "post".
+  - Each has one permanent URL under `/post/`.
+  - The contract is in personal-site's own docs.
+- marcustack gives personal-site its list of galleries as a file.
+  - `GALLERY_INDEX_PATH` names the file.
+  - Its shape is defined only in personal-site's repository,
+    - in `doc/design/gallery-index.md`.
+- Content checks live in the content repo.
+  - marcustack runs them as a pipeline stage.
+
+### Guest gallery
+
+The wedding guests' photos are the next collection.
+
+- Filenames get a short code from the original file's hash.
+- A list of codes says which photos to leave out.
+  - There is one list per collection, in marcustack's config.
+- normpic will run once per collection.
+  - `--dest-dir` names the collection's folder.
+  - Each rendition class keeps its own manifest.
+- marcustack stays on normpic `v0.1.1` until it changes its calls.
+
+### confstack
+
+confstack may start inside marcustack before it gets its own repo.
+
+### Review
+
+- Work on live infrastructure, secrets or deploys uses per-commit review.
+- Work that is mostly features testable in isolation can use per-PR review,
+  - once the repo is set up for it.
+
 ## Deployment
 
 marcustack owns the path from galleria's output to the CDN.
@@ -150,6 +187,37 @@ It was retired deliberately when the site zone moved to S3.
       - so a bare `*.*` negation matches every request via the hostname's dots.
     - Anchor negative patterns past the host: `*/gallery/*.*`.
 
+### Infrastructure under OpenTofu
+
+Bunny resources move under OpenTofu, in `tofu/`, one at a time.
+Each moves when a task first touches it.
+
+- The maintainer runs every deploy and infrastructure change by hand.
+  - A secure CI/CD pipeline comes later, likely on self-hosted Forgejo.
+- Nothing destroys infrastructure automatically.
+  - `just tofu-apply` refuses a plan that deletes or replaces anything.
+  - A later pipeline keeps this rule.
+- OpenTofu's secrets come from `pass`.
+  - It is a trial for using `pass` for all of marcustack's secrets.
+- State is encrypted and kept out of the repository.
+
+### Domain and DNS
+
+The DNS for `marcusgrant.se` is on Bunny.
+
+- The canonical host is the apex, `https://marcusgrant.se`.
+  - `www` redirects to it.
+- OpenTofu manages only marcustack's own records:
+  - the apex, `www`, `_atproto` and `gallery`.
+  - `tofu/dns-record.json` lists those that exist so far.
+  - `just dns-check NAMESERVER` compares that list with live answers.
+- Everything else in the zone belongs to other systems.
+  - marcustack never changes it.
+  - OpenTofu only looks the zone up, so no plan can reach it.
+- `_atproto` is a placeholder until Bluesky is set up.
+- DNSSEC is off.
+  - How to secure the domain is undecided; see `doc/TODO.md`.
+
 ### HTML revalidation at the edge
 
 Live, and verified with `just edge-check`.
@@ -196,15 +264,17 @@ IF ALL
 
 - Each galleria collection builds into its own tree
   - and deploys as a subtree of the same two zones.
-- personal-site (11ty) deploys to its own third zone when it resumes;
+- personal-site (11ty) deploys to its own third zone when it is ready;
   - temporary by design.
 - Possible end state:
   - all of marcusgrant.se on exactly two zones,
   - one priced for heavy write-rarely assets,
   - one fast for HTML, JS, CSS, JSON, and light renditions.
   - Documented as a possibility, not scheduled.
-- `marcusgrant.se` becomes the base URL for everything;
-  - the gallery appends `gallery/`.
+- The galleries go up on their own subdomain, `gallery.marcusgrant.se`.
+  - This happens first, before personal-site is live.
+  - personal-site's `/gallery/` page links to them.
+- The galleries' permanent home is open.
 
 ### Post-MVP, dual-deploy migration
 
@@ -216,7 +286,8 @@ IF ALL
     - every deploy mirrors gallery pages to `galleries/COLLECTION/` on the site zone,
     - in delete mode.
   - The banner is not built yet.
-- Permanent home: `marcusgrant.se`, plain output, no banner.
+- The permanent home gets plain output, no banner.
+  - Where it is remains open.
 - Legacy endpoint:
   - Same output with deprecation banner injected by script,
     - adds a fixed HTML snippet to the relevant HTML files.
@@ -265,7 +336,7 @@ Recover it in a galleria clone with
 
 Generated names are deterministic only where EXIF timestamps exist.
 Without them, names carry run wall-clock time.
-Recorded on normpic's TODO; normpic stays parked.
+Recorded on normpic's TODO.
 
 normpic's copy manifest write is not atomic.
 A torn write fails schema validation, so it surfaces as a failed stage
