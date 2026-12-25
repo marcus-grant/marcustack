@@ -15,6 +15,10 @@ Judgment gets reasoned around.
   Nothing under the repository root ever holds one.
   A gitignore entry can be broken by `git add -f`; a path outside the
   repository cannot.
+- OpenTofu's two secrets live in `pass` instead.
+  - `scripts/lib/tofu.sh` names the entries and is their only reader.
+  - Only the maintainer runs the `just tofu-*` recipes.
+  - `tofu` itself is never run directly on `tofu/`.
 - Never read a credential file.
   Test that it exists and is readable, pass the path along, never the
   value.
@@ -36,6 +40,7 @@ Judgment gets reasoned around.
 ## Paths
 
 - `~/.config/marcustack/`: credentials.
+- `~/.config/marcustack/tofu/`: OpenTofu's encrypted state and plan.
 - `~/.cache/marcustack/`: reserved, nothing writes here yet.
   Caches go here, not `_build/` which `just clean` wipes, and not an
   output tree a consumer reads.
@@ -44,7 +49,11 @@ Judgment gets reasoned around.
 
 ## Dependencies
 
-`bats`, `shellcheck`, ImageMagick, and `python3`.
+`bats`, `shellcheck`, `jq`, ImageMagick, and `python3`.
+
+`just dns-check` also needs `dig`.
+The `just tofu-*` recipes need `tofu` 1.13 or later and `pass`.
+The test suite needs none of these three.
 
 `python3` is needed by `scripts/hook/commit-msg` on the machine you
 commit from, and may be ported to a static binary later.
