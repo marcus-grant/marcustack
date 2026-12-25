@@ -218,6 +218,42 @@ JSON
     [[ "${#lines[@]}" -eq 6 ]]
 }
 
+# --- pull zone records ---
+
+# One apex pull zone record. It has no value: Bunny picks the addresses.
+one_pullzone() {
+    records <<'JSON'
+{
+  "zone": "example.test",
+  "records": { "apex": { "name": "", "type": "PullZone" } }
+}
+JSON
+}
+
+@test "a pull zone record passes on any address and asks for A" {
+    one_pullzone
+    answer example.test A '192.0.2.44' '192.0.2.45'
+    run dns_check "${REC}" "${NS}"
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == "ok   apex PullZone" ]]
+    grep -q '<example.test><A>$' "${STUB_DIR}/calls"
+}
+
+@test "a pull zone record with no address fails" {
+    one_pullzone
+    run dns_check "${REC}" "${NS}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == "FAIL apex PullZone: no answer" ]]
+}
+
+@test "a pull zone record whose lookup fails says so" {
+    one_pullzone
+    fail_lookup example.test A 9 "dig: no reply from ${NS}"
+    run dns_check "${REC}" "${NS}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == "FAIL apex PullZone: lookup failed (dig exit 9)" ]]
+}
+
 # --- normalising ---
 
 # One TXT record at the apex with the value given.
@@ -486,7 +522,7 @@ with_path() {
     run _dns_validate "${file}" "${NS}"
     [[ "$status" -eq 0 ]]
     run jq -r '.records[].name | select(
-        IN("", "www", "gallery", "_atproto") | not)' "${file}"
+        IN("", "www", "_atproto") | not)' "${file}"
     [[ "$status" -eq 0 ]]
     [[ -z "$output" ]]
 }
