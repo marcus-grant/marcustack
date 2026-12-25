@@ -20,6 +20,7 @@ lint:
       scripts/pipeline.sh \
       scripts/edge-check.sh \
       scripts/dns-check.sh \
+      scripts/tofu.sh \
       test/*.sh \
       test/*.bats
 
@@ -46,6 +47,18 @@ edge-check:
 # Check NAMESERVER serves every record in tofu/dns-record.json (read-only)
 dns-check NAMESERVER:
     bash scripts/dns-check.sh "{{NAMESERVER}}"
+
+# Prepare OpenTofu: fetch the provider and set the state path
+tofu-init:
+    bash scripts/tofu.sh init
+
+# Show what OpenTofu would change and save that plan
+tofu-plan:
+    bash scripts/tofu.sh plan
+
+# Apply the saved plan; refuses one that would delete anything
+tofu-apply:
+    bash scripts/tofu.sh apply
 
 # Run the gallery pipeline
 pipeline *ARGS:
