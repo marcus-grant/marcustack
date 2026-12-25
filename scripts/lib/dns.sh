@@ -23,6 +23,7 @@ def nodot: low | rtrimstr(".");
    then "\($r.flags) \($r.tag | low) \($r.value | low)"
    elif $r.type == "CNAME" then $r.value | nodot
    elif $r.type == "TXT" then $r.value
+   elif $r.type == "PullZone" then ""
    else $r.value | low end) as $want
 | [$l, $r.type, $full, $want] | map(. + "\u0000") | add
 '
@@ -40,9 +41,11 @@ def field($r; $f; ok): if $r[$f] | ok then empty
 def problems($r):
     if ($r | type) != "object" then "not an object"
     else field($r; "name"; str), field($r; "type"; str),
-        field($r; "value"; str),
+        (if $r.type == "PullZone" then empty
+         else field($r; "value"; str) end),
         (if ($r.type | str) and ($r.type
-            | IN("A", "AAAA", "CNAME", "MX", "TXT", "CAA") | not)
+            | IN("A", "AAAA", "CNAME", "MX", "TXT", "CAA", "PullZone")
+            | not)
          then "unsupported type" else empty end),
         (if $r.type == "MX" then field($r; "priority"; count)
          else empty end),
@@ -206,11 +209,13 @@ _dns_reason() {
 
 # Look up one name and type. Sets DNS_ANSWERS to the normalised
 # answers, each ended by a newline. Exits with dig's status.
+# Bunny answers a PullZone record with addresses, so that asks for A.
 # dig's output is never printed: its errors name the host.
 # Args: nameserver full_name type.
 _dns_lookup() {
     local ns="$1" full="$2" type="$3" out line rc=0
     DNS_ANSWERS=""
+    [[ "${type}" != "PullZone" ]] || type="A"
     out="$(dig -r +short +time=5 +tries=2 "@${ns}" "${full}" "${type}" \
         2>/dev/null)" || rc=$?
     [[ "${rc}" -eq 0 ]] || return "${rc}"
@@ -247,6 +252,9 @@ dns_check() {
         fi
         if [[ "${lrcs[${key}]}" -ne 0 ]]; then
             reason="lookup failed (dig exit ${lrcs[${key}]})"
+        elif [[ "${type}" == "PullZone" && -n "${got[${key}]}" ]]; then
+            # Bunny picks the addresses, so any answer will do.
+            reason=""
         else
             reason="$(_dns_reason "${got[${key}]}" "${want[${key}]}" \
                 "${f[i + 3]}")"

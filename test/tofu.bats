@@ -9,6 +9,8 @@
 
 KEY="fake-api-key"
 PHRASE="fake-passphrase-0123"
+PZ_ID="4242"
+PZ_NAME="fake-pull-zone"
 
 setup() {
     TEST_TMP="$(mktemp -d)"
@@ -31,6 +33,8 @@ STUB
 printf '%s\n' "$*" >>"${STUB_DIR}/calls"
 printf '%s\n' "$2 ${BUNNYNET_API_KEY-unset}" >>"${STUB_DIR}/keys"
 printf '%s\n' "${TF_ENCRYPTION-unset}" >"${STUB_DIR}/enc"
+printf '%s\n' "$2 ${TF_VAR_site_pullzone_id-unset}" \
+    "$2 ${TF_VAR_site_pullzone_name-unset}" >>"${STUB_DIR}/vars"
 compgen -e | grep -E '^TF_(LOG|CLI_ARGS)' >>"${STUB_DIR}/stray"
 if [[ "$2" == "show" ]]; then
     cat "${STUB_DIR}/plan.json"
@@ -44,6 +48,9 @@ STUB
     PATH="${TEST_TMP}/bin:${PATH}"
     entry dev/api/bunny.net/api-key "${KEY}"
     entry dev/marcustack/tofu-state-passphrase "${PHRASE}"
+    CONF="${TEST_TMP}/config.toml"
+    pullzone_config "${PZ_ID}" "${PZ_NAME}"
+    source scripts/lib/config.sh
     source scripts/lib/tofu.sh
 }
 
@@ -57,6 +64,13 @@ entry() {
     local file="${STUB_DIR}/pass/${1//\//_}"
     shift
     printf '%s\n' "$@" >"${file}"
+}
+
+# Write a config with the two pull zone keys.
+# Args: id name.
+pullzone_config() {
+    printf '[tofu]\nsite_pullzone_id = %s\nsite_pullzone_name = "%s"\n' \
+        "$1" "$2" >"${CONF}"
 }
 
 # Save a plan whose resources have the given action lists.
@@ -86,7 +100,7 @@ not_applied() {
 }
 
 @test "plan saves the plan in the store and gets the API key" {
-    run tofu_run plan "${ROOT}" "${STORE}"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     [[ "$status" -eq 0 ]]
     [[ "$(cat "${STUB_DIR}/calls")" == \
         "-chdir=${ROOT} plan -input=false -out=${PLAN}" ]]
@@ -121,7 +135,7 @@ not_applied() {
 @test "only the first line of a pass entry is used" {
     entry dev/api/bunny.net/api-key "${KEY}" "user: someone"
     entry dev/marcustack/tofu-state-passphrase "${PHRASE}" "note: x"
-    run tofu_run plan "${ROOT}" "${STORE}"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     [[ "$(cat "${STUB_DIR}/keys")" == "plan ${KEY}" ]]
     [[ "$(jq -r .key_provider.pbkdf2.state.passphrase \
         "${STUB_DIR}/enc")" == "${PHRASE}" ]]
@@ -131,16 +145,46 @@ not_applied() {
     saved_plan '["create"]'
     export TF_LOG=TRACE TF_LOG_PROVIDER=DEBUG TF_LOG_PATH=/dev/null
     export TF_CLI_ARGS=-destroy TF_CLI_ARGS_plan=-destroy
-    run tofu_run plan "${ROOT}" "${STORE}"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     run tofu_run apply "${ROOT}" "${STORE}"
     [[ "$(wc -l <"${STUB_DIR}/calls")" -eq 3 ]]
     [[ ! -s "${STUB_DIR}/stray" ]]
 }
 
 @test "files in the store are private to the user" {
-    run tofu_run plan "${ROOT}" "${STORE}"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     [[ "$(stat -c %a "${STORE}")" == "700" ]]
     [[ "$(stat -c %a "${PLAN}")" == "600" ]]
+}
+
+@test "plan gets the pull zone from config and init does not" {
+    run tofu_run init "${ROOT}" "${STORE}" "${CONF}"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
+    [[ "$status" -eq 0 ]]
+    run cat "${STUB_DIR}/vars"
+    [[ "${lines[0]}" == "init unset" ]]
+    [[ "${lines[1]}" == "init unset" ]]
+    [[ "${lines[2]}" == "plan ${PZ_ID}" ]]
+    [[ "${lines[3]}" == "plan ${PZ_NAME}" ]]
+}
+
+@test "a missing or malformed pull zone key stops before pass" {
+    local id
+    for id in '""' '"abc"' '0' '"12;x"'; do
+        pullzone_config "${id}" "${PZ_NAME}"
+        run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"site_pullzone_id must be a number"* ]]
+    done
+    pullzone_config "${PZ_ID}" "secret.b-cdn.net"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"site_pullzone_name must be"* ]]
+    [[ "$output" != *"secret"* ]]
+    run tofu_run plan "${ROOT}" "${STORE}" "${TEST_TMP}/absent.toml"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"config file not found"* ]]
+    [[ ! -e "${STUB_DIR}/pass-calls" && ! -e "${STUB_DIR}/calls" ]]
 }
 
 # --- no deletes ---
@@ -200,7 +244,7 @@ not_applied() {
 @test "a failed plan leaves no older plan to apply" {
     saved_plan '["create"]'
     touch "${STUB_DIR}/fail-plan"
-    run tofu_run plan "${ROOT}" "${STORE}"
+    run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
     [[ "$status" -ne 0 ]]
     [[ ! -e "${PLAN}" ]]
 }
@@ -218,11 +262,11 @@ not_applied() {
     for name in dev/api/bunny.net/api-key \
         dev/marcustack/tofu-state-passphrase; do
         entry "${name}" "" "second line"
-        run tofu_run plan "${ROOT}" "${STORE}"
+        run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
         [[ "$status" -eq 1 ]]
         [[ "$output" == *"first line of ${name} is empty"* ]]
         rm "${STUB_DIR}/pass/${name//\//_}"
-        run tofu_run plan "${ROOT}" "${STORE}"
+        run tofu_run plan "${ROOT}" "${STORE}" "${CONF}"
         [[ "$status" -eq 1 ]]
         [[ "$output" == *"pass could not show ${name}"* ]]
         entry "${name}" "${PHRASE}"
@@ -239,7 +283,7 @@ not_applied() {
 }
 
 @test "a missing tofu directory stops before pass" {
-    run tofu_run plan "${TEST_TMP}/absent" "${STORE}"
+    run tofu_run plan "${TEST_TMP}/absent" "${STORE}" "${CONF}"
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"directory not found"* ]]
     [[ ! -e "${STUB_DIR}/pass-calls" ]]
@@ -259,7 +303,7 @@ not_applied() {
     local all="" action
     saved_plan '["create"]'
     for action in init plan apply; do
-        run tofu_run "${action}" "${ROOT}" "${STORE}"
+        run tofu_run "${action}" "${ROOT}" "${STORE}" "${CONF}"
         all+="${output}"$'\n'
     done
     saved_plan '["delete"]'
@@ -269,4 +313,5 @@ not_applied() {
     [[ "${all}" != *"${KEY}"* ]]
     [[ "${all}" != *"${PHRASE}"* ]]
     [[ "${all}" != *"secret_name"* ]]
+    [[ "${all}" != *"${PZ_ID}"* && "${all}" != *"${PZ_NAME}"* ]]
 }

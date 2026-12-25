@@ -30,6 +30,13 @@ version = "v0.1.1"
 # Git tag run via `uv tool run`, pinned for the same reason.
 version = "v0.0.6"
 
+[tofu]
+# Read only by `just tofu-plan`, never by the pipeline.
+# The pull zone that serves the gallery pages: its number, shown in the
+# address of its dashboard page, and its name without `.b-cdn.net`.
+site_pullzone_id = 1
+site_pullzone_name = "your-site-pull-zone"
+
 [deploy]
 # Credentials are found by convention at
 # ~/.config/marcustack/gallery/pics.hdr and site.hdr,

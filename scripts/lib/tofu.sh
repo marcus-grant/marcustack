@@ -5,6 +5,7 @@
 # saved plan, and refuses one that would delete anything.
 # Secrets reach the tofu process through its environment only: never
 # an argument, a file, or a line of output.
+# Uses _cfg_get from config.sh, which must be sourced first.
 #
 # Author: Marcus Grant
 # Created: 2026-12-25
@@ -55,6 +56,29 @@ _tofu_encryption() {
         | {key_provider: {pbkdf2: {state: {passphrase: .}}}}')"
 }
 
+# Set TOFU_PULLZONE_ID and TOFU_PULLZONE_NAME from the [tofu] table.
+# They stay out of the repository, so only the key is ever printed.
+# Exits 1 naming the key when one is missing or malformed.
+# Args: config_file.
+_tofu_pullzone() {
+    TOFU_PULLZONE_ID="" TOFU_PULLZONE_NAME=""
+    if [[ ! -f "$1" ]]; then
+        _tofu_bad "config file not found: $1"
+        return 1
+    fi
+    TOFU_PULLZONE_ID="$(_cfg_get "$1" tofu site_pullzone_id)"
+    TOFU_PULLZONE_NAME="$(_cfg_get "$1" tofu site_pullzone_name)"
+    if [[ ! "${TOFU_PULLZONE_ID}" =~ ^[1-9][0-9]*$ ]]; then
+        _tofu_bad "config [tofu] site_pullzone_id must be a number"
+        return 1
+    fi
+    if [[ ! "${TOFU_PULLZONE_NAME}" =~ ^[A-Za-z0-9-]+$ ]]; then
+        _tofu_bad "config [tofu] site_pullzone_name must be a pull zone" \
+            "name: letters, digits and dashes"
+        return 1
+    fi
+}
+
 # Run tofu in a directory with the secrets in its environment.
 # Every TF_LOG* and TF_CLI_ARGS* variable is dropped first: the logs
 # can hold secrets, and the arguments can turn a plan into a destroy.
@@ -85,9 +109,9 @@ _tofu_deletes() {
 
 # Run one action: init, plan or apply.
 # State and the saved plan live in store_dir, outside the repository.
-# Args: action dir store_dir.
+# Args: action dir store_dir config_file.
 tofu_run() {
-    local action="${1:-}" dir="${2:-}" store="${3:-}"
+    local action="${1:-}" dir="${2:-}" store="${3:-}" config="${4:-}"
     local state="${store}/marcustack.tfstate"
     local plan="${store}/marcustack.tfplan"
     local tool deletes
@@ -114,6 +138,10 @@ tofu_run() {
         return 1
     fi
 
+    if [[ "${action}" == "plan" ]]; then
+        _tofu_pullzone "${config}" || return 1
+    fi
+
     umask 077
     mkdir -p "${store}"
     _tofu_encryption || return 1
@@ -127,7 +155,9 @@ tofu_run() {
     if [[ "${action}" == "plan" ]]; then
         rm -f "${plan}"
         _tofu_secret "${TOFU_PASS_API_KEY}" || return 1
-        _tofu_exec "${dir}" "${TOFU_SECRET}" plan -input=false \
+        TF_VAR_site_pullzone_id="${TOFU_PULLZONE_ID}" \
+            TF_VAR_site_pullzone_name="${TOFU_PULLZONE_NAME}" \
+            _tofu_exec "${dir}" "${TOFU_SECRET}" plan -input=false \
             -out="${plan}" || return
         echo "Read the plan above. To apply exactly that: just tofu-apply"
         return
