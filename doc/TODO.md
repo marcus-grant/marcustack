@@ -22,19 +22,6 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
-### Gallery on its own hostname
-
-The galleries get the address `gallery.marcusgrant.se`.
-They keep the address they have today as well.
-
-- The hostname and its certificate go on the existing site pull zone.
-- A `gallery` record joins `tofu/dns-record.json`.
-- The bare hostname redirects to `gallery/wedding/`.
-  - Once personal-site is live, it redirects to `marcusgrant.se/gallery/`.
-    - That page lists the galleries.
-- `gallery_urls` in the local config gains the new address.
-  - `just edge-check` then covers it.
-
 ### Content staging for personal-site
 
 personal-site's renderer consumes `CONTENT_PATH` and nothing else.
@@ -54,7 +41,16 @@ Syncing content and deploying belong to marcustack.
   - S3 access can only be enabled when a zone is created.
   - Decide the name before creating the zone.
 - Both zones are created through OpenTofu.
-- The apex record points at the pull zone, and `www` redirects to it.
+- `marcusgrant.se` then serves personal-site and the galleries.
+  - personal-site takes the front page and the `/gallery/` list page.
+  - Each gallery keeps `/gallery/COLLECTION/`.
+  - Photos keep `/pics/`.
+  - How requests are split between the zones is open.
+- `www` redirects to the apex.
+- The front page redirect to the wedding gallery goes away.
+  - `just tofu-apply` refuses deletes and replacements.
+    - Moving the hostname to another pull zone is a replacement.
+  - So plan which steps the maintainer does by hand.
 - Its HTML revalidates at the edge, as the gallery's does.
 
 ### Move OpenTofu state to Bunny storage
@@ -265,13 +261,13 @@ there; a direct call can.
 
 ### Root URL redirect
 
-The root of the gallery's hostname returns 404 since the Pelican
+The root of the gallery's older hostname returns 404 since the Pelican
 placeholder was retired.
+`marcusgrant.se` already redirects its own front page.
 
 - An edge rule redirects the root to `gallery/wedding/`.
 - It is an edge change: state it in full and verify it by requests.
   - See "Changes with no diff" in `doc/QA.md`.
-- Revisit when personal-site takes the root.
 
 ### Config loading in Python
 
