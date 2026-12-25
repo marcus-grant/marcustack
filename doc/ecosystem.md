@@ -10,11 +10,8 @@ decisions that are settled.
 The original critical path is complete:
 normpic `v0.1.1`, then galleria, then the marcustack deploy.
 The wedding gallery is live through it, and nothing is gated behind it.
-
-Next, in order:
-
-- the HTML revalidation rule goes live at the edge,
-- then galleria `v0.0.6` is pinned and deployed.
+The HTML revalidation rule is live, and galleria `v0.0.6` is deployed.
+Queued work is in `doc/TODO.md`.
 
 ## Projects
 
@@ -32,8 +29,7 @@ Next, in order:
   - `v0.1.1` published, contract frozen.
   - Parked.
 - **galleria** (Python): static gallery generator, consumes normpic manifests.
-  - `v0.0.6` released; the live gallery serves `v0.0.5` output.
-  - The HTML revalidation rule is live; the `v0.0.6` pin is next.
+  - `v0.0.6` released, pinned, and serving the live gallery.
   - Stops at local output.
 - **retro-theme** (CSS):
   - shared design system, PicoCSS base.

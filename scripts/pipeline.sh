@@ -4,20 +4,39 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 source "${REPO_ROOT}/scripts/lib/config.sh"
+source "${REPO_ROOT}/scripts/lib/output.sh"
 source "${REPO_ROOT}/scripts/lib/stage.sh"
 source "${REPO_ROOT}/scripts/lib/verify.sh"
 source "${REPO_ROOT}/scripts/lib/upload.sh"
 
-# Print one stderr line naming the galleria pin and installed normpic.
+# Emit one event naming the galleria pin and installed normpic.
 # No normpic entry in `uv tool list` reads "not installed". Exits 0.
 print_run_header() {
     local normpic
     normpic="$(uv tool list 2>/dev/null |
         awk '$1 == "normpic" && !seen { print $2; seen = 1 }')" ||
         normpic=""
-    echo "pipeline: galleria ${CFG_GALLERIA_VERSION}," \
-        "normpic ${normpic:-not installed}" >&2
+    output_emit pipeline info "galleria ${CFG_GALLERIA_VERSION}," \
+        "normpic ${normpic:-not installed}"
 }
+
+# Flags: --no-color. The first unknown argument is reported once the
+# renderer is chosen, so the failure line goes through emit too.
+NO_COLOR_FLAG=0
+UNKNOWN_ARG=""
+for arg in "$@"; do
+    case "${arg}" in
+    --no-color) NO_COLOR_FLAG=1 ;;
+    *) : "${UNKNOWN_ARG:=${arg}}" ;;
+    esac
+done
+IS_TTY=0
+[[ -t 2 ]] && IS_TTY=1
+output_init "${IS_TTY}" "${NO_COLOR_FLAG}"
+if [[ -n "${UNKNOWN_ARG}" ]]; then
+    output_emit pipeline failure "unknown argument: ${UNKNOWN_ARG}"
+    exit 2
+fi
 
 CONFIG_DEFAULT="${XDG_CONFIG_HOME:-${HOME}/.config}/marcustack/config.toml"
 load_config "${MARCUSTACK_CONFIG:-${CONFIG_DEFAULT}}"
@@ -30,7 +49,7 @@ export STAGE_RUN_DIR
 # Exit 1 naming the run dir if any stage so far failed.
 halt_on_failure() {
     if grep -l failure "${STAGE_RUN_DIR}"/*.status >/dev/null 2>&1; then
-        echo "pipeline: a stage failed; see ${STAGE_RUN_DIR}" >&2
+        output_emit pipeline failure "a stage failed; see ${STAGE_RUN_DIR}"
         exit 1
     fi
 }
@@ -78,4 +97,4 @@ run_stage upload -- upload_site \
     "${CFG_RCLONE_CONF}" "${CFG_RCLONE_STALL_SECONDS}"
 halt_on_failure
 
-echo "pipeline: all stages succeeded"
+output_emit pipeline success "all stages succeeded"

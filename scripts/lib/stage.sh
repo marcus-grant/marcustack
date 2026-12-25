@@ -2,6 +2,10 @@
 # scripts/lib/stage.sh
 # The marcustack spine. See doc/v01.md "Stage contract" for the design.
 # Implements spec 1 only; next increment is PR-001 in doc/TODO.md.
+# Sources output.sh, next to it, for output_emit.
+
+# shellcheck source=scripts/lib/output.sh
+source "${BASH_SOURCE[0]%/*}/output.sh"
 
 run_stage() {
     local name="$1"
@@ -16,11 +20,11 @@ run_stage() {
     shift
     [[ "${1:-}" == "--" ]] && shift
     local start="${SECONDS}" outcome=failure
-    echo "stage ${name}: start" >&2
+    output_emit "${name}" start
     if "$@"; then
         outcome=success
     fi
-    echo "stage ${name}: ${outcome} ($((SECONDS - start))s)" >&2
+    output_emit "${name}" "${outcome}" "$((SECONDS - start))s"
     echo "${outcome}" >"${STAGE_RUN_DIR}/${name}.status"
     return 0
 }

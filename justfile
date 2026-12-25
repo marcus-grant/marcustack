@@ -27,8 +27,8 @@ clean:
     rm -rf _build/ runs/
 
 # Deploy the gallery pipeline (not yet implemented)
-deploy:
-    MARCUSTACK_UPLOAD=1 bash scripts/pipeline.sh
+deploy *ARGS:
+    MARCUSTACK_UPLOAD=1 bash scripts/pipeline.sh {{ARGS}}
 
 # Run the full pre-commit gate
 check: lint test
@@ -43,5 +43,5 @@ edge-check:
     bash scripts/edge-check.sh
 
 # Run the gallery pipeline
-pipeline:
-    bash scripts/pipeline.sh
+pipeline *ARGS:
+    bash scripts/pipeline.sh {{ARGS}}

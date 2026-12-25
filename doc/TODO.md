@@ -22,73 +22,42 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
-### ft/output-modes
+### Content staging for personal-site
 
-marcustack's output gets two renderers over one event stream.
+personal-site's renderer consumes `CONTENT_PATH` and nothing else.
+Syncing content and deploying belong to marcustack.
 
-- One emit function takes a structured event.
-  - Stage, status, and detail.
-  - It formats the event for the current mode.
-  - Never two sets of print statements.
-    - They drift, and the log ends up saying what the terminal did not.
-- Mode:
-  - from `[ -t 1 ]` on stdout,
-  - plain when `NO_COLOR` is set or `--no-color` is passed,
-  - since a pipe is not the only reason to go plain.
-- Colour through `tput`, never hardcoded escape codes.
-  - `TERM=dumb` then degrades on its own.
-- Log renderer: timestamps, a stage prefix, one event per line.
-  - That is what makes the log greppable.
-- Terminal renderer: no timestamps, colour and alignment.
-- rclone's output follows the same mode.
-  - Terminal: `--progress`.
-  - Log: `--stats 10s --stats-one-line`.
-  - So the mode must reach the rclone call, not only marcustack's lines.
-- Keep the stage start and end lines and the run header.
-- rclone's output passes through the zone filter in `scripts/lib/upload.sh`.
-  - The filter may break `--progress`, which redraws in place.
-  - Filter only in log mode, or confirm progress never shows the zone.
-- An opt-out shows rclone's output unfiltered.
-  - `-v`/`--verbose` or an environment variable, decided with the flags.
-  - Unfiltered output prints the zone name.
-    - It is never relayed, pasted or copied anywhere.
+- A stage resolves the pinned ref of the content repo.
+- It stages that content and passes `CONTENT_PATH` to the renderer.
+- personal-site's own docs still give the renderer a sync script.
+  - They also give it a deploy recipe.
+  - Fixing those is the renderer's job, not this repo's.
 
-Acceptance is the galleria v0.0.6 deploy:
+### Deploy personal-site to its own zone
 
-- First pin `[galleria] version = "v0.0.6"`
-  - in the live config and in `config.example.toml`.
-- After the deploy, `just edge-check` reports every line ok.
-- v0.0.6 is the first release that changes rendered output.
-  - Rewritten pages and two new content-addressed stylesheets.
-- Observe, in both output modes:
-  - a first sync that copies the changed pages and the stylesheets,
-  - a second sync of the same tree that copies nothing,
-  - the `galleries/` mirror matching `gallery/`.
-- Then check delete mode, since this deploy supersedes no stylesheet.
-  - v0.0.5 output has no stylesheet files, only an inline style block.
-  - Copy a live stylesheet within the zone, named like an older build's.
-    - A copy keeps live pages styled; a rename would not.
-  - Rerun the deploy: the copy is deleted and nothing else changes.
-  - A destructive run under `doc/QA.md`.
-    - Its pre-flight list is the copy.
-  - This checks marcustack's delete-mode sync.
-    - galleria's own pruning is galleria's to test.
-- Report what was observed, not that it worked.
+- personal-site deploys to its own storage zone and pull zone.
+- The storage zone's name is irreversible.
+  - Bunny zones cannot be renamed.
+  - S3 access can only be enabled when a zone is created.
+  - Decide the name before creating the zone.
 
 ### Richer CLI output
 
-Deferred. Whatever `ft/output-modes` leaves undone.
+Deferred. What `ft/output-modes` left undone.
 
-- marcustack's own stage-level output, beyond the two renderers.
-  - rclone's transfer output is not part of this.
-- Possibly more colour and better layout.
-- Clean bypasses when stdout is a pipe or a log, not a terminal.
-  - This is the awkward part in shell:
-    - TTY detection, and stripping colour by hand.
-  - It's one input to the open question:
-    - whether to port parts of marcustack to Python.
-  - It is one input to the open question of porting parts of
-    marcustack to Python.
+- Lines still printed directly, not through `output_emit`:
+  - config loading errors, printed before `output_init` runs,
+  - the two `STAGE_RUN_DIR` errors in `run_stage`,
+  - the edge check's own lines.
+- rclone's log lines carry local time, while marcustack's are UTC.
+  - In log mode, `--log-format date,time,UTC` would align them.
+- A `--verbose` flag that shows everything unfiltered.
+  - For debugging, or for logging to a safe destination.
+  - Unfiltered output names the zone.
+    - It is never relayed, pasted or copied anywhere.
+- Possibly more colour and better layout, in the terminal renderer.
+- This is one input to the open question:
+  - whether to port parts of marcustack to Python.
   - When this lands, report to the director for the ecosystem.
     - We need to further the discussion of pro vs con of Python vs shell.
     - The director should provide a block of text for us to save to:
@@ -314,3 +283,8 @@ The maintainer watches its traffic for a few months first.
 - Config readers disagree on `key=value` without spaces.
   - `_cfg_array_raw` reads it; `_cfg_get` does not.
   - Align them, or let the Python loader settle it.
+- Tests touch the real environment.
+  - `test/pipeline.bats` needs the real normpic schema.
+    - It looks under `~/.local/share/uv`.
+  - The pipeline tests write run directories into the repo's `runs/`.
+  - Both should use fixtures and a temporary directory instead.

@@ -17,6 +17,13 @@ if [[ "${1:-} ${2:-}" == "tool list" ]]; then
 fi
 echo "uv $*" >>"${STUB_LOG}"
 STUB
+    cat >"${TEST_TMP}/bin/date" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+*%Y-%m-%dT*) printf '2026-12-03T10:20:30Z\n' ;;
+*) exec /usr/bin/env -i /bin/date "$@" ;;
+esac
+STUB
     chmod +x "${TEST_TMP}/bin/"*
     export STUB_LOG="${TEST_TMP}/stub.log"
     touch "${STUB_LOG}"
@@ -56,13 +63,72 @@ teardown() {
 
 @test "pipeline header is the first line and names installed normpic" {
     run bash "${REPO_ROOT}/scripts/pipeline.sh"
-    [[ "${lines[0]}" == "pipeline: galleria v0.0.2, normpic v0.1.1" ]]
+    [[ "${lines[0]}" == \
+        "2026-12-03T10:20:30Z pipeline info galleria v0.0.2, normpic v0.1.1" ]]
 }
 
 @test "pipeline header survives normpic not installed" {
     export STUB_UV_LIST=""
     run bash "${REPO_ROOT}/scripts/pipeline.sh"
-    [[ "$output" == *"pipeline: galleria v0.0.2, normpic not installed"* ]]
+    [[ "$output" == *"pipeline info galleria v0.0.2, normpic not installed"* ]]
+}
+
+@test "pipeline halt line names the run dir in the log renderer" {
+    run bash "${REPO_ROOT}/scripts/pipeline.sh"
+    [[ "$output" == *"2026-12-03T10:20:30Z pipeline failure a stage failed; see "*"/runs/"* ]]
+}
+
+@test "pipeline log renderer lines carry no ESC byte" {
+    run bash "${REPO_ROOT}/scripts/pipeline.sh"
+    [[ "$output" != *$'\033'* ]]
+}
+
+@test "pipeline's own lines are emit calls, not echo" {
+    run grep -n 'echo' "${REPO_ROOT}/scripts/pipeline.sh"
+    [[ "$status" -ne 0 ]]
+    grep -q 'output_emit pipeline success "all stages succeeded"' \
+        "${REPO_ROOT}/scripts/pipeline.sh"
+}
+
+@test "pipeline rejects an unknown argument before loading config" {
+    export MARCUSTACK_CONFIG="${TEST_TMP}/absent.toml"
+    run bash "${REPO_ROOT}/scripts/pipeline.sh" --bogus
+    [[ "$status" -eq 2 ]]
+    [[ "$output" == *"pipeline failure unknown argument: --bogus"* ]]
+    [[ "$output" != *"config file not found"* ]]
+    [[ ! -s "${STUB_LOG}" ]]
+}
+
+# A pty is the only way to make fd 2 a terminal without depending on
+# where the suite runs. The stub tput emits ESC bytes, so their
+# presence or absence shows whether colour was on.
+pty_run() {
+    command -v script >/dev/null || {
+        echo "script (util-linux) is required for this test" >&2
+        return 1
+    }
+    printf '#!/usr/bin/env bash\nprintf "\\033[1m"\n' >"${TEST_TMP}/bin/tput"
+    chmod +x "${TEST_TMP}/bin/tput"
+    script -qec "bash '${REPO_ROOT}/scripts/pipeline.sh' $1" /dev/null
+}
+
+@test "pipeline colours on a terminal and --no-color turns it off" {
+    run pty_run ""
+    [[ "$output" == *$'\033'* ]]
+    run pty_run "--no-color"
+    [[ "$output" != *$'\033'* ]]
+    [[ "$output" == *"pipeline"*"galleria v0.0.2"* ]]
+}
+
+@test "just pipeline and just deploy pass their arguments through" {
+    command -v just >/dev/null || {
+        echo "just is required for this test" >&2
+        return 1
+    }
+    run just --justfile "${REPO_ROOT}/justfile" --dry-run deploy --no-color
+    [[ "$output" == *"scripts/pipeline.sh --no-color"* ]]
+    run just --justfile "${REPO_ROOT}/justfile" --dry-run pipeline --no-color
+    [[ "$output" == *"scripts/pipeline.sh --no-color"* ]]
 }
 
 @test "pipeline galleria stage uses the configured pin" {
