@@ -92,8 +92,8 @@ _dns_validate() {
         _dns_bad "record file not found or unreadable: ${file}"
         return 1
     fi
-    if ! jq empty "${file}" >/dev/null 2>&1; then
-        _dns_bad "record file is not valid JSON: ${file}"
+    if ! jq -se 'length == 1' "${file}" >/dev/null 2>&1; then
+        _dns_bad "record file is empty or not valid JSON: ${file}"
         return 1
     fi
     problems="$(jq -r "${_DNS_JQ_PROBLEMS}" "${file}")"

@@ -353,6 +353,17 @@ with_path() {
     no_lookup
 }
 
+@test "a record file with no JSON object in it fails" {
+    local text
+    for text in '' $'\n' '{} {}'; do
+        printf '%s' "${text}" >"${REC}"
+        run dns_check "${REC}" "${NS}"
+        [[ "$status" -ne 0 ]]
+        [[ "$output" == *"not valid JSON"* ]]
+    done
+    no_lookup
+}
+
 @test "an empty zone fails before any lookup" {
     all_types
     edit_records '.zone = ""'
