@@ -56,18 +56,20 @@ _tofu_encryption() {
         | {key_provider: {pbkdf2: {state: {passphrase: .}}}}')"
 }
 
-# Set TOFU_PULLZONE_ID and TOFU_PULLZONE_NAME from the [tofu] table.
+# Set TOFU_PULLZONE_ID, TOFU_PULLZONE_NAME and TOFU_PERSONAL_ZONE from
+# the [tofu] table.
 # They stay out of the repository, so only the key is ever printed.
 # Exits 1 naming the key when one is missing or malformed.
 # Args: config_file.
-_tofu_pullzone() {
-    TOFU_PULLZONE_ID="" TOFU_PULLZONE_NAME=""
+_tofu_config() {
+    TOFU_PULLZONE_ID="" TOFU_PULLZONE_NAME="" TOFU_PERSONAL_ZONE=""
     if [[ ! -f "$1" ]]; then
         _tofu_bad "config file not found: $1"
         return 1
     fi
     TOFU_PULLZONE_ID="$(_cfg_get "$1" tofu site_pullzone_id)"
     TOFU_PULLZONE_NAME="$(_cfg_get "$1" tofu site_pullzone_name)"
+    TOFU_PERSONAL_ZONE="$(_cfg_get "$1" tofu personal_zone_name)"
     if [[ ! "${TOFU_PULLZONE_ID}" =~ ^[1-9][0-9]*$ ]]; then
         _tofu_bad "config [tofu] site_pullzone_id must be a number"
         return 1
@@ -75,6 +77,11 @@ _tofu_pullzone() {
     if [[ ! "${TOFU_PULLZONE_NAME}" =~ ^[A-Za-z0-9-]+$ ]]; then
         _tofu_bad "config [tofu] site_pullzone_name must be a pull zone" \
             "name: letters, digits and dashes"
+        return 1
+    fi
+    if [[ ! "${TOFU_PERSONAL_ZONE}" =~ ^[a-z0-9-]{4,}$ ]]; then
+        _tofu_bad "config [tofu] personal_zone_name must be 4 or more" \
+            "lower case letters, digits and dashes"
         return 1
     fi
 }
@@ -139,7 +146,7 @@ tofu_run() {
     fi
 
     if [[ "${action}" == "plan" ]]; then
-        _tofu_pullzone "${config}" || return 1
+        _tofu_config "${config}" || return 1
     fi
 
     umask 077
@@ -157,6 +164,7 @@ tofu_run() {
         _tofu_secret "${TOFU_PASS_API_KEY}" || return 1
         TF_VAR_site_pullzone_id="${TOFU_PULLZONE_ID}" \
             TF_VAR_site_pullzone_name="${TOFU_PULLZONE_NAME}" \
+            TF_VAR_personal_zone_name="${TOFU_PERSONAL_ZONE}" \
             _tofu_exec "${dir}" "${TOFU_SECRET}" plan -input=false \
             -out="${plan}" || return
         echo "Read the plan above. To apply exactly that: just tofu-apply"

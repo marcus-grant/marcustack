@@ -36,6 +36,9 @@ version = "v0.0.6"
 # address of its dashboard page, and its name without `.b-cdn.net`.
 site_pullzone_id = 1
 site_pullzone_name = "your-site-pull-zone"
+# Storage zone OpenTofu creates for personal-site.
+# Bunny cannot rename a zone, so this value never changes.
+personal_zone_name = "your-personal-zone"
 
 [deploy]
 # Credentials are found by convention at

@@ -171,9 +171,12 @@ It was retired deliberately when the site zone moved to S3.
   - New York shortens cache misses for visitors in North America.
 - Zone names follow `PREFIX-COMPONENT-ROLE`.
   - The prefix lives in local configuration, not in this repository.
-- Two zones total, shared by every gallery collection;
-  - each collection is a subtree keyed by collection name.
-  - Zone-per-gallery is rejected as needless.
+- Three storage zones for now.
+  - The site and pics zones are shared by every gallery collection;
+    - each collection is a subtree keyed by collection name.
+    - Zone-per-gallery is rejected as needless.
+  - personal-site has the third, under "The gallery on marcusgrant.se".
+  - They converge later, under "Target architecture".
 - Edge rules on the site pull zone, all collection-generic:
   - 302 `*/pics/*/original/*` and `*/pics/*/display/*` to the pics pull zone,
     - full path preserved.
@@ -190,14 +193,27 @@ It was retired deliberately when the site zone moved to S3.
 ### The gallery on marcusgrant.se
 
 The site pull zone answers for `marcusgrant.se` as well as its own name.
-OpenTofu manages three things for that, in `tofu/`:
+OpenTofu manages five things for that, in `tofu/`:
 
 - the apex DNS record, which points at the pull zone,
 - the hostname on the pull zone, with a managed certificate,
 - a 302 from the front page to `/gallery/wedding/`.
   - It is temporary, until personal-site serves the front page.
+  - It will be disabled, not deleted.
+    - `just tofu-apply` refuses deletes.
+- personal-site's storage zone, in `tofu/personal.tf`.
+  - S3 type, Edge tier, Frankfurt, replicated to New York.
+    - The same as the gallery's site zone.
+  - Its name lives in the local config, under `[tofu]`.
+  - It has no pull zone of its own.
+- an edge rule that fetches from that zone.
+  - It uses Bunny's `OriginStorage` action.
+    - The action takes the zone's ID first and its name second.
+  - For now it covers only `/origin-test/`.
+    - That path is unused; it proves the routing.
 
-The pull zone itself, its settings and the rules above are not managed.
+The pull zone itself, its settings and the rules under "Settled
+Deployment Decisions" are not managed.
 Its number and name live in the local config, under `[tofu]`.
 
 ### Infrastructure under OpenTofu
@@ -277,8 +293,9 @@ IF ALL
 
 - Each galleria collection builds into its own tree
   - and deploys as a subtree of the same two zones.
-- personal-site (11ty) deploys to its own third zone when it is ready;
+- personal-site (11ty) deploys to its own third storage zone;
   - temporary by design.
+  - It gets no pull zone of its own.
 - Possible end state:
   - all of marcusgrant.se on exactly two zones,
   - one priced for heavy write-rarely assets,
@@ -289,7 +306,14 @@ IF ALL
   - personal-site's `/gallery/` page lists the galleries.
   - A subdomain was rejected: it added complexity and no benefit.
 - So one domain will serve both personal-site and the galleries.
-  - How requests are split between their zones is open.
+  - `marcusgrant.se` stays on the pull zone that serves the galleries.
+  - `/gallery/`, `/galleries/` and `/pics/` stay on the gallery's zones,
+    - and so does everything below them.
+  - One edge rule fetches every other address from personal-site's zone.
+    - It covers `marcusgrant.se` only.
+    - The pull zone's older hostname keeps serving just the galleries.
+  - The `/gallery/` list page is built by personal-site,
+    - but stored in the gallery's site zone.
 
 ### Post-MVP, dual-deploy migration
 
