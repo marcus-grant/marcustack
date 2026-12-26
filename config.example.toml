@@ -30,6 +30,17 @@ version = "v0.1.1"
 # Git tag run via `uv tool run`, pinned for the same reason.
 version = "v0.0.6"
 
+[personal]
+# Read only by the personal-site build.
+# It also reads collection_name and expected_count from above.
+# The personal-site and personal-site-content commits to build: full
+# 40 digit IDs, each on its repository's main branch.
+# site_commit = "0000000000000000000000000000000000000000"
+# content_commit = "0000000000000000000000000000000000000000"
+# Title of the gallery in the site's gallery list.
+# Plain text, without a double quote or a backslash.
+# gallery_title = "Wedding"
+
 [tofu]
 # Read only by `just tofu-plan`, never by the pipeline.
 # The pull zone that serves the gallery pages: its number, shown in the
