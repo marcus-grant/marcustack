@@ -35,23 +35,40 @@ Syncing content and deploying belong to marcustack.
 
 ### Deploy personal-site to its own zone
 
-- personal-site deploys to its own storage zone and pull zone.
-- The storage zone's name is irreversible.
-  - Bunny zones cannot be renamed.
-  - S3 access can only be enabled when a zone is created.
-  - Decide the name before creating the zone.
-- Both zones are created through OpenTofu.
-- `marcusgrant.se` then serves personal-site and the galleries.
-  - personal-site takes the front page and the `/gallery/` list page.
-  - Each gallery keeps `/gallery/COLLECTION/`.
-  - Photos keep `/pics/`.
-  - How requests are split between the zones is open.
+- personal-site deploys to its own storage zone.
+  - `tofu/personal.tf` creates it, with an edge rule for `/origin-test/`.
+  - It gets no pull zone of its own.
+  - `marcusgrant.se` stays on the pull zone that serves the galleries.
+- A deploy stage uploads personal-site's output to that zone.
+- The edge rule widens to every other address on `marcusgrant.se`.
+  - `/gallery/`, `/galleries/` and `/pics/` stay on the gallery's zones,
+    - and so does everything below them.
+  - It covers `marcusgrant.se` only.
+    - The pull zone also answers on its older hostname.
+    - That hostname keeps serving just the galleries.
+  - Write each exclusion in full: `*://marcusgrant.se/gallery/*`.
+    - A bare `*/gallery/*` also matches deeper paths.
+    - `/post/gallery/` is one.
+- personal-site builds the `/gallery/` list page.
+  - It is stored in the gallery's site zone, not personal-site's.
 - `www` redirects to the apex.
-- The front page redirect to the wedding gallery goes away.
-  - `just tofu-apply` refuses deletes and replacements.
-    - Moving the hostname to another pull zone is a replacement.
-  - So plan which steps the maintainer does by hand.
+- The front page redirect to the wedding gallery is disabled.
+  - It is not deleted, because `just tofu-apply` refuses deletes.
 - Its HTML revalidates at the edge, as the gallery's does.
+
+### Rename the pull zone config keys
+
+- `site_pullzone_id` and `site_pullzone_name` are misleading.
+  - They read as if they belong to the gallery's site zone.
+  - That is a storage zone.
+- That pull zone serves the whole domain.
+  - `domain_pullzone_*` is one candidate; the name is open.
+- The rename covers:
+  - the config keys,
+  - the OpenTofu variables,
+  - the tests,
+  - and the local config.
+- It changes nothing on Bunny.
 
 ### Move OpenTofu state to Bunny storage
 
