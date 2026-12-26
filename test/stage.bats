@@ -81,6 +81,27 @@ teardown() {
     [[ "$output" != *"/secret/path"* ]]
 }
 
+@test "halt_on_failure exits 1 naming the caller and run dir on failure" {
+    echo success >"${STAGE_RUN_DIR}/one.status"
+    echo failure >"${STAGE_RUN_DIR}/two.status"
+    run halt_on_failure build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *" build failure "* ]]
+    [[ "$output" == *"${STAGE_RUN_DIR}"* ]]
+}
+
+@test "halt_on_failure returns 0 when every stage succeeded" {
+    echo success >"${STAGE_RUN_DIR}/one.status"
+    echo success >"${STAGE_RUN_DIR}/two.status"
+    run halt_on_failure build
+    [[ "$status" -eq 0 ]]
+}
+
+@test "halt_on_failure returns 0 when there are no stages" {
+    run halt_on_failure build
+    [[ "$status" -eq 0 ]]
+}
+
 @test "run_stage fails naming STAGE_RUN_DIR when unset" {
     unset STAGE_RUN_DIR
     run run_stage anything -- true
