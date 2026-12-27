@@ -135,6 +135,48 @@ U1() {
     printf 'https://%s%s' "${HOST1}" "$1"
 }
 
+# Serve a good personal-site under BASE, which ends with a slash.
+# Its front page links a feed, then two stylesheets.
+serve_good_personal() {
+    local base="$1" page
+    for page in "" gallery/ gallery; do
+        serve "${base}${page}" "200 OK" \
+            'Cache-Control: max-age=0' 'ETag: "p1"'
+    done
+    serve_body "${base}" '<link href="/feed.xml">
+<link rel="stylesheet" href="/css/site-abc123.css">
+<link rel="stylesheet" href="/css/post-def456.css">'
+    serve "${base}css/site-abc123.css" "200 OK" \
+        'Cache-Control: public, max-age=31536000'
+}
+
+# Serve a front page under BASE whose stylesheet is NAME.
+serve_stylesheet_name() {
+    serve_body "$1" "<link rel=\"stylesheet\" href=\"/css/$2\">"
+}
+
+# Run scripts/edge-check.sh with an invented config that lists HOST1.
+run_script() {
+    local config="${TEST_TMP}/config.toml"
+    cat >"${config}" <<EOF
+[source]
+full_dir = "${TEST_TMP}"
+web_dir = "${TEST_TMP}"
+expected_count = 3
+[output]
+site_dir = "${TEST_TMP}/out"
+collection_name = "test-wedding"
+[galleria]
+version = "v0.0.3"
+[deploy]
+storage_host = "storage.example.test"
+pics_zone = "test-pics"
+site_zone = "test-site"
+gallery_urls = ["https://${HOST1}/gallery/"]
+EOF
+    run env MARCUSTACK_CONFIG="${config}" bash scripts/edge-check.sh
+}
+
 @test "gallery check passes on no-cache pages" {
     run edge_check_gallery
     [[ "$status" -eq 0 ]]
@@ -369,4 +411,72 @@ https://${HOST2}/galleries/"
     [[ "$output" == *"[3] /docs-site/guide/"* ]]
     [[ "$output" == *"[3] /docs-site/static/app.css"* ]]
     [[ "$output" != *"${HOST1}"* ]]
+}
+
+@test "personal check passes on all pages and the first stylesheet" {
+    serve_good_personal "$(U1 /)"
+    run edge_check_personal "$(U1 /)" 86400 15
+    [[ "$status" -eq 0 ]]
+    [[ "${#lines[@]}" -eq 4 ]]
+    [[ "${lines[0]}" == "ok   [personal] /: "* ]]
+    [[ "${lines[1]}" == "ok   [personal] /gallery/: "* ]]
+    [[ "${lines[2]}" == "ok   [personal] /gallery: "* ]]
+    [[ "${lines[3]}" == "ok   [personal] /css/site-abc123.css: "* ]]
+}
+
+@test "personal check fails a page that does not revalidate" {
+    serve_good_personal "$(U1 /)"
+    serve "$(U1 /gallery)" "200 OK" \
+        'Cache-Control: max-age=86400' 'ETag: "p1"'
+    run edge_check_personal "$(U1 /)" 86400 15
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"FAIL [personal] /gallery: "* ]]
+    [[ "$output" == *"ok   [personal] /css/site-abc123.css: "* ]]
+}
+
+@test "personal check without a stylesheet fails but checks the pages" {
+    serve_good_personal "$(U1 /)"
+    serve_body "$(U1 /)" "<h1>Home</h1>"
+    run edge_check_personal "$(U1 /)" 86400 15
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"FAIL [personal] /: stylesheet not found"* ]]
+    [[ "$output" == *"ok   [personal] /: "* ]]
+    [[ "$output" == *"ok   [personal] /gallery/: "* ]]
+    [[ "$output" == *"ok   [personal] /gallery: "* ]]
+}
+
+@test "personal check refuses a stylesheet name that is not plain" {
+    local name
+    serve_good_personal "$(U1 /)"
+    for name in ../x.css .. .hidden.css "a.css?v=1"; do
+        serve_stylesheet_name "$(U1 /)" "${name}"
+        run edge_check_personal "$(U1 /)" 86400 15
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"FAIL [personal] /: stylesheet not found"* ]]
+    done
+    run grep -c '/css/' "${STUB_DIR}/calls"
+    [[ "$output" == "0" ]]
+}
+
+@test "edge-check.sh passes when both checks pass" {
+    serve_good_personal "https://marcusgrant.se/"
+    run_script
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"ok   [1] ${PAGE_DIR}/: "* ]]
+    [[ "$output" == *"ok   [personal] /: "* ]]
+}
+
+@test "edge-check.sh checks personal-site after the gallery failed" {
+    serve_good_personal "https://marcusgrant.se/"
+    serve "$(U1 "${PAGE_DIR}/")" "200 OK" \
+        'Cache-Control: max-age=86400' 'ETag: "v1"'
+    run_script
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"FAIL [1] ${PAGE_DIR}/: "*"ok   [personal] /: "* ]]
+}
+
+@test "edge-check.sh fails when only personal-site fails" {
+    run_script
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"ok   [1] ${PAGE_DIR}/: "*"FAIL [personal] /: "* ]]
 }

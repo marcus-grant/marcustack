@@ -265,3 +265,46 @@ edge_check_gallery() {
     done
     return "${rc}"
 }
+
+# Print the name of the first stylesheet under /css/ that a page links.
+# Exits 1 when the request fails, the page is not 200, no link is found,
+# or the name is not a plain file name. A leading dot is refused too,
+# since ".." would leave the folder.
+# Args: page_url timeout.
+_edge_discover_stylesheet() {
+    local tmp name rc=0
+    tmp="$(mktemp -d)"
+    _edge_get "$1" "$2" "${tmp}/h" "${tmp}/b" || rc=$?
+    if [[ "${rc}" -eq 0 && "${EDGE_CODE}" == "200" ]]; then
+        name="$(grep -o 'href="/css/[^"]*"' "${tmp}/b" |
+            head -n1 | cut -d'"' -f2)" || name=""
+    else
+        name=""
+    fi
+    rm -rf "${tmp}"
+    name="${name#/css/}"
+    [[ "${name}" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || return 1
+    printf '%s' "${name}"
+}
+
+# Personal layer: check personal-site under BASE, which ends with a
+# slash. Pages are the front page and the gallery list, with and without
+# its final slash; the asset is the first stylesheet the front page
+# links, discovered because its name changes with its content.
+# Exits 1 if any check failed or no stylesheet was found.
+# Args: base min_age timeout.
+edge_check_personal() {
+    local base="$1" min_age="$2" timeout="$3"
+    local label="[personal]" sheet rc=0
+    local -a assets=()
+    if sheet="$(_edge_discover_stylesheet "${base}" "${timeout}")"; then
+        assets=("css/${sheet}")
+    else
+        _edge_fail "${label}" "$(_edge_path "${base}")" \
+            "stylesheet not found"
+        rc=1
+    fi
+    edge_check_site "${label}" "${base}" "${min_age}" "${timeout}" \
+        -- "" gallery/ gallery -- "${assets[@]}" || rc=1
+    return "${rc}"
+}
