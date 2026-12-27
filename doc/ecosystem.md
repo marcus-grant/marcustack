@@ -22,8 +22,8 @@ Queued work is in `doc/TODO.md`.
 - **personal-site** / **personal-site-content** (11ty):
   - renderer and content, `marcusgrant.se`.
   - Active.
-  - marcustack builds and deploys it once it is ready.
-    - That stage does not exist yet.
+  - marcustack builds it with `just personal-build`.
+    - It does not deploy it yet.
   - Its MVP is static-only and CDN-only.
   - Micropub is deferred, since it needs compute.
     - It is planned in personal-site's own docs.
@@ -105,6 +105,13 @@ hostnames.
   - `GALLERY_INDEX_PATH` names the file.
   - Its shape is defined only in personal-site's repository,
     - in `doc/design/gallery-index.md`.
+- marcustack builds both repositories at the refs in the local config.
+  - `site_ref` and `content_ref` each name a branch, a tag or a commit hash.
+  - Without them, the newest `main` is built.
+- Following `main` is deliberate.
+  - Both repositories change often, and every deploy is started by hand.
+- Each run prints the commits it built.
+  - To go back, set a ref to the commit of an earlier run.
 - Content checks live in the content repo.
   - marcustack runs them as a pipeline stage.
 

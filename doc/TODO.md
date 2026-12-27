@@ -22,17 +22,6 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
-### Content staging for personal-site
-
-personal-site's renderer consumes `CONTENT_PATH` and nothing else.
-Syncing content and deploying belong to marcustack.
-
-- A stage resolves the pinned ref of the content repo.
-- It stages that content and passes `CONTENT_PATH` to the renderer.
-- personal-site's own docs still give the renderer a sync script.
-  - They also give it a deploy recipe.
-  - Fixing those is the renderer's job, not this repo's.
-
 ### Deploy personal-site to its own zone
 
 - personal-site deploys to its own storage zone.
@@ -55,6 +44,9 @@ Syncing content and deploying belong to marcustack.
 - The front page redirect to the wedding gallery is disabled.
   - It is not deleted, because `just tofu-apply` refuses deletes.
 - Its HTML revalidates at the edge, as the gallery's does.
+- personal-site's own docs still describe a sync script.
+  - They also describe a deploy recipe.
+  - Fixing them is personal-site's job, not this repository's.
 
 ### Rename the pull zone config keys
 
@@ -365,3 +357,5 @@ The maintainer watches its traffic for a few months first.
     - It looks under `~/.local/share/uv`.
   - The pipeline tests write run directories into the repo's `runs/`.
   - Both should use fixtures and a temporary directory instead.
+- The README's status line still says nothing is deployable.
+  - The gallery is live.
