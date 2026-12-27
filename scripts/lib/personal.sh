@@ -6,6 +6,7 @@
 # Nothing in the folder changes before those checks pass.
 # Also reads the build's settings, writes the gallery list, builds the
 # site with Eleventy and checks what it built.
+# Reads the deploy's settings separately, so building needs none of them.
 # Uses _cfg_get from config.sh, which must be sourced first.
 #
 # Author: Marcus Grant
@@ -75,6 +76,52 @@ personal_config() {
     fi
 }
 
+# Set PERSONAL_ZONE, PERSONAL_GALLERY_ZONE and PERSONAL_STALL from FILE.
+# Refuses a PERSONAL_ZONE that is one of the gallery's zones: the upload
+# deletes whatever personal-site does not have, so it would lose photos.
+# Returns 0, or 1 naming the file or the first bad key.
+personal_deploy_config() {
+    local file="$1"
+    local pics key zone
+    PERSONAL_ZONE="" PERSONAL_GALLERY_ZONE="" PERSONAL_STALL=""
+    if [[ ! -f "${file}" ]]; then
+        _personal_bad "config file not found: ${file}"
+        return 1
+    fi
+    PERSONAL_ZONE="$(_cfg_get "${file}" tofu personal_zone_name)"
+    PERSONAL_GALLERY_ZONE="$(_cfg_get "${file}" deploy site_zone)"
+    pics="$(_cfg_get "${file}" deploy pics_zone)"
+    PERSONAL_STALL="$(_cfg_get "${file}" deploy rclone_stall_seconds)"
+    : "${PERSONAL_STALL:=10}"
+    # The same rule as _tofu_config in tofu.sh, which creates the zone.
+    if [[ ! "${PERSONAL_ZONE}" =~ ^[a-z0-9-]{4,}$ ]]; then
+        _personal_bad "config [tofu] personal_zone_name must be 4 or more" \
+            "lower case letters, digits and dashes"
+        return 1
+    fi
+    for key in site_zone pics_zone; do
+        zone="${PERSONAL_GALLERY_ZONE}"
+        [[ "${key}" == "pics_zone" ]] && zone="${pics}"
+        # A missing or misread name would pass the comparison below.
+        if [[ ! "${zone}" =~ ^[A-Za-z0-9-]+$ ]]; then
+            _personal_bad "config [deploy] ${key} must be letters, digits" \
+                "and dashes"
+            return 1
+        fi
+        # PERSONAL_ZONE has no capitals, so this ignores case.
+        if [[ "${zone,,}" == "${PERSONAL_ZONE}" ]]; then
+            _personal_bad "config [tofu] personal_zone_name must not be" \
+                "the same zone as [deploy] ${key}"
+            return 1
+        fi
+    done
+    if [[ ! "${PERSONAL_STALL}" =~ ^[1-9][0-9]*$ ]]; then
+        _personal_bad "config [deploy] rclone_stall_seconds must be a" \
+            "whole number, 1 or more"
+        return 1
+    fi
+}
+
 # Write the gallery list from the PERSONAL_* variables to FILE.
 # Its shape is defined by personal-site, in doc/design/gallery-index.md.
 # Returns 0, or 1 naming FILE when it cannot be written.
@@ -139,13 +186,34 @@ personal_build() {
 # Check the built site in OUT, the _site folder, for PERSONAL_COLLECTION.
 # Both index pages must have content, the gallery page must link to the
 # collection, and every linked /css/ file must exist, at least one.
+# Nothing may sit at an address that belongs to the gallery's zones: it
+# would be built and never be served.
 # Returns 0, or 1 naming the first problem.
 personal_verify() {
-    local out="$1" page href path found=0
+    local out="$1" page href path extra found=0
     local url="${PERSONAL_DOMAIN_URL}/gallery/${PERSONAL_COLLECTION}/"
     for page in "${out}/index.html" "${out}/gallery/index.html"; do
         if [[ ! -s "${page}" ]]; then
             _personal_bad "missing or empty: ${page}"
+            return 1
+        fi
+    done
+    # The slash after gallery makes find enter it even as a symlink.
+    if ! extra="$(find "${out}/gallery/" -mindepth 1 -maxdepth 1 \
+        ! -name index.html -print -quit)"; then
+        _personal_bad "cannot list ${out}/gallery"
+        return 1
+    fi
+    if [[ -n "${extra}" ]]; then
+        _personal_bad "belongs to the gallery's zones, would never be" \
+            "served: ${extra}"
+        return 1
+    fi
+    for path in "${out}/galleries" "${out}/pics"; do
+        # -e is false for a broken symlink.
+        if [[ -e "${path}" || -L "${path}" ]]; then
+            _personal_bad "belongs to the gallery's zones, would never be" \
+                "served: ${path}"
             return 1
         fi
     done

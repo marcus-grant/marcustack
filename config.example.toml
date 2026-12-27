@@ -42,7 +42,8 @@ version = "v0.0.6"
 # gallery_title = "Wedding"
 
 [tofu]
-# Read only by `just tofu-plan`, never by the pipeline.
+# Read by `just tofu-plan`, never by the pipeline.
+# The personal-site deploy reads personal_zone_name too.
 # The pull zone that serves the gallery pages: its number, shown in the
 # address of its dashboard page, and its name without `.b-cdn.net`.
 site_pullzone_id = 1

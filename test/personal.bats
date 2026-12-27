@@ -141,7 +141,20 @@ set_line() {
     mv "${tmp}" "${CONFIG}"
 }
 
-# Assert that personal_config failed naming KEY, without VALUE if given.
+# Write a valid deploy config with invented values to CONFIG.
+write_deploy_config() {
+    cat >"${CONFIG}" <<EOF
+[tofu]
+personal_zone_name = "test-personal"
+
+[deploy]
+pics_zone = "Test-Pics"
+site_zone = "Test-Site"
+rclone_stall_seconds = 25
+EOF
+}
+
+# Assert that the last run failed naming KEY, without VALUE if given.
 assert_refused() {
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"$1"* ]]
@@ -446,6 +459,113 @@ assert_refused() {
     assert_refused gallery_title draft
 }
 
+@test "personal_deploy_config sets all three variables" {
+    write_deploy_config
+    personal_deploy_config "${CONFIG}"
+    [[ "${PERSONAL_ZONE}" == "test-personal" ]]
+    [[ "${PERSONAL_GALLERY_ZONE}" == "Test-Site" ]]
+    [[ "${PERSONAL_STALL}" == "25" ]]
+}
+
+@test "personal_deploy_config refuses a missing file naming it" {
+    run personal_deploy_config "${TEST_TMP}/absent.toml"
+    assert_refused "${TEST_TMP}/absent.toml"
+}
+
+@test "personal_deploy_config defaults the stall to 10" {
+    write_deploy_config
+    set_line rclone_stall_seconds
+    personal_deploy_config "${CONFIG}"
+    [[ "${PERSONAL_STALL}" == "10" ]]
+}
+
+@test "personal_deploy_config refuses a missing personal_zone_name" {
+    write_deploy_config
+    set_line personal_zone_name
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name
+}
+
+@test "personal_deploy_config refuses a missing site_zone" {
+    write_deploy_config
+    set_line site_zone
+    run personal_deploy_config "${CONFIG}"
+    assert_refused site_zone
+}
+
+@test "personal_deploy_config refuses a missing pics_zone" {
+    write_deploy_config
+    set_line pics_zone
+    run personal_deploy_config "${CONFIG}"
+    assert_refused pics_zone
+}
+
+@test "personal_deploy_config refuses capitals in personal_zone_name" {
+    write_deploy_config
+    set_line personal_zone_name 'personal_zone_name = "Bad-Zone"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name Bad-Zone
+}
+
+@test "personal_deploy_config refuses a 3 letter personal_zone_name" {
+    write_deploy_config
+    set_line personal_zone_name 'personal_zone_name = "xqz"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name xqz
+}
+
+@test "personal_deploy_config refuses a malformed site_zone" {
+    write_deploy_config
+    set_line site_zone 'site_zone = "bad/zone"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused site_zone bad/zone
+}
+
+@test "personal_deploy_config refuses a pics_zone with a comment after it" {
+    write_deploy_config
+    set_line pics_zone 'pics_zone = "test-personal" # photos'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused pics_zone test-personal
+}
+
+@test "personal_deploy_config refuses a malformed rclone_stall_seconds" {
+    write_deploy_config
+    set_line rclone_stall_seconds 'rclone_stall_seconds = 12x'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused rclone_stall_seconds 12x
+}
+
+@test "personal_deploy_config refuses an rclone_stall_seconds of 0" {
+    write_deploy_config
+    set_line rclone_stall_seconds 'rclone_stall_seconds = 0'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused rclone_stall_seconds
+}
+
+@test "personal_deploy_config refuses the gallery's site_zone" {
+    write_deploy_config
+    set_line site_zone 'site_zone = "test-personal"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name test-personal
+    [[ "$output" == *"site_zone"* ]]
+}
+
+@test "personal_deploy_config refuses the gallery's pics_zone" {
+    write_deploy_config
+    set_line pics_zone 'pics_zone = "test-personal"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name test-personal
+    [[ "$output" == *"pics_zone"* ]]
+}
+
+@test "personal_deploy_config ignores case when comparing zones" {
+    write_deploy_config
+    set_line pics_zone 'pics_zone = "Test-Personal"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name Test-Personal
+    [[ "$output" == *"pics_zone"* ]]
+}
+
 @test "personal_gallery_index writes the exact JSON" {
     PERSONAL_GALLERY_TITLE="Wedding"
     PERSONAL_COLLECTION="wedding"
@@ -617,6 +737,54 @@ assert_refused() {
     run personal_verify "${OUT}"
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"/gallery/a.b/"* ]]
+}
+
+@test "personal_verify refuses an extra file in gallery" {
+    make_site
+    printf 'x\n' >"${OUT}/gallery/extra.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/extra.html"* ]]
+}
+
+@test "personal_verify refuses a hidden file in gallery" {
+    make_site
+    printf 'x\n' >"${OUT}/gallery/.hidden"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/.hidden"* ]]
+}
+
+@test "personal_verify refuses an extra folder in gallery" {
+    make_site
+    mkdir "${OUT}/gallery/wedding"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/wedding"* ]]
+}
+
+@test "personal_verify refuses a galleries folder" {
+    make_site
+    mkdir "${OUT}/galleries"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/galleries"* ]]
+}
+
+@test "personal_verify refuses a pics folder" {
+    make_site
+    mkdir "${OUT}/pics"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/pics"* ]]
+}
+
+@test "personal_verify refuses pics as a broken symlink" {
+    make_site
+    ln -s "${TEST_TMP}/absent" "${OUT}/pics"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/pics"* ]]
 }
 
 @test "personal_verify refuses a missing stylesheet linked from any page" {
