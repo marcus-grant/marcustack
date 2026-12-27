@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/personal.sh
-# Prepares personal-site's source as a clean git checkout of one commit.
-# Refuses a folder that is not the top of its own repository, an origin
-# other than the one given, and a commit that is not on origin/main.
+# Prepares personal-site's source as a clean git checkout of one ref:
+# a branch, a tag or a commit hash. Refuses a folder that is not the top
+# of its own repository, and an origin other than the one given.
 # Nothing in the folder changes before those checks pass.
 # Also reads the build's settings, writes the gallery list, builds the
 # site with Eleventy and checks what it built.
@@ -24,27 +24,36 @@ _personal_bad() {
 # Returns 0, or 1 naming the file or the first bad key.
 personal_config() {
     local file="$1"
-    PERSONAL_SITE_COMMIT="" PERSONAL_CONTENT_COMMIT=""
+    local old new var
+    PERSONAL_SITE_REF="" PERSONAL_CONTENT_REF=""
     PERSONAL_GALLERY_TITLE="" PERSONAL_COLLECTION="" PERSONAL_PHOTO_COUNT=""
     if [[ ! -f "${file}" ]]; then
         _personal_bad "config file not found: ${file}"
         return 1
     fi
-    PERSONAL_SITE_COMMIT="$(_cfg_get "${file}" personal site_commit)"
-    PERSONAL_CONTENT_COMMIT="$(_cfg_get "${file}" personal content_commit)"
+    # An old key left in place would otherwise build main unnoticed.
+    for old in site content; do
+        if [[ -n "$(_cfg_get "${file}" personal "${old}_commit")" ]]; then
+            _personal_bad "config [personal] ${old}_commit is replaced by" \
+                "${old}_ref"
+            return 1
+        fi
+    done
+    PERSONAL_SITE_REF="$(_cfg_get "${file}" personal site_ref)"
+    PERSONAL_CONTENT_REF="$(_cfg_get "${file}" personal content_ref)"
+    : "${PERSONAL_SITE_REF:=main}" "${PERSONAL_CONTENT_REF:=main}"
     PERSONAL_GALLERY_TITLE="$(_cfg_get "${file}" personal gallery_title)"
     PERSONAL_COLLECTION="$(_cfg_get "${file}" output collection_name)"
     PERSONAL_PHOTO_COUNT="$(_cfg_get "${file}" source expected_count)"
-    if [[ ! "${PERSONAL_SITE_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
-        _personal_bad "config [personal] site_commit must be 40 lower" \
-            "case hex digits"
-        return 1
-    fi
-    if [[ ! "${PERSONAL_CONTENT_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
-        _personal_bad "config [personal] content_commit must be 40 lower" \
-            "case hex digits"
-        return 1
-    fi
+    for new in site content; do
+        var="PERSONAL_${new^^}_REF"
+        if [[ ! "${!var}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+            _personal_bad "config [personal] ${new}_ref must be a branch," \
+                "tag or commit hash: letters, digits, dots, dashes," \
+                "underscores and slashes, starting with a letter or digit"
+            return 1
+        fi
+    done
     # _cfg_get keeps the backslashes of an escaped quote and the quote
     # before a trailing comment, so either character means a bad value.
     if [[ -z "${PERSONAL_GALLERY_TITLE}" ||
@@ -168,10 +177,43 @@ _personal_git() {
     GIT_TERMINAL_PROMPT=0 git "$@"
 }
 
-# Leave DIR as a clean checkout of COMMIT from URL, cloning if absent.
+# Print the commit REF names in the clone DIR of URL, after a fetch.
+# REF is a commit hash of 7 to 40 digits, else a branch or tag of
+# origin. A bare name never goes to rev-parse: it would find the clone's
+# own branch, which stays where it was first cloned.
+# Returns 0, or 1 naming REF and URL when it names nothing or is
+# both a branch and a tag on different commits.
+_personal_resolve() {
+    local dir="$1" url="$2" ref="$3" found branch tag
+    if [[ "${ref}" =~ ^[0-9a-f]{7,40}$ ]]; then
+        # A ref of the same name would win, so the prefix must match.
+        found="$(_personal_git -C "${dir}" rev-parse --verify --quiet \
+            "${ref}^{commit}")" || found=""
+        if [[ -n "${found}" && "${found}" == "${ref}"* ]]; then
+            printf '%s\n' "${found}"
+            return 0
+        fi
+    fi
+    branch="$(_personal_git -C "${dir}" rev-parse --verify --quiet \
+        "refs/remotes/origin/${ref}^{commit}")" || branch=""
+    tag="$(_personal_git -C "${dir}" rev-parse --verify --quiet \
+        "refs/tags/${ref}^{commit}")" || tag=""
+    if [[ -n "${branch}" && -n "${tag}" && "${branch}" != "${tag}" ]]; then
+        echo "personal: ${ref} is both a branch and a tag at ${url}," \
+            "on different commits" >&2
+        return 1
+    fi
+    if [[ -z "${branch}${tag}" ]]; then
+        echo "personal: no commit, branch or tag ${ref} at ${url}" >&2
+        return 1
+    fi
+    printf '%s\n' "${branch:-${tag}}"
+}
+
+# Leave DIR as a clean checkout of REF from URL, cloning if absent.
 # Returns 0, or 1 naming what failed on stderr.
 personal_checkout() {
-    local dir="$1" url="$2" commit="$3" resolved top origin
+    local dir="$1" url="$2" ref="$3" resolved top origin commit
     if [[ ! -e "${dir}" ]]; then
         mkdir -p "$(dirname "${dir}")" || return 1
         if ! _personal_git clone -q "${url}" "${dir}"; then
@@ -195,15 +237,14 @@ personal_checkout() {
         echo "personal: origin of ${dir} is not ${url}" >&2
         return 1
     fi
-    if ! _personal_git -C "${dir}" fetch -q origin; then
+    # --force and --prune-tags follow moved and deleted tags; --prune
+    # drops deleted branches.
+    if ! _personal_git -C "${dir}" fetch -q --force --prune --tags \
+        --prune-tags origin; then
         echo "personal: fetch failed: ${url}" >&2
         return 1
     fi
-    if ! _personal_git -C "${dir}" merge-base --is-ancestor \
-        "${commit}" refs/remotes/origin/main 2>/dev/null; then
-        echo "personal: commit is not on origin/main: ${commit}" >&2
-        return 1
-    fi
+    commit="$(_personal_resolve "${dir}" "${url}" "${ref}")" || return 1
     if ! _personal_git -C "${dir}" checkout -q --force --detach \
         "${commit}"; then
         echo "personal: checkout failed: ${commit}" >&2

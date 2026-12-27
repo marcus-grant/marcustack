@@ -32,7 +32,7 @@ setup() {
     export GIT_CONFIG_VALUE_0="${SITE_URL}"
     export GIT_CONFIG_KEY_1="url.${TEST_TMP}/upstream/content.insteadOf"
     export GIT_CONFIG_VALUE_1="${CONTENT_URL}"
-    write_config "${SITE_SHA}"
+    write_config main
     make_fakes
     RUNS_BEFORE="$(ls "${REPO_ROOT}/runs" 2>/dev/null || true)"
 }
@@ -57,7 +57,7 @@ make_repo() {
     git -C "$1" rev-parse HEAD
 }
 
-# Write the config, with SITE_COMMIT as personal-site's commit.
+# Write the config, with SITE_REF as personal-site's ref.
 write_config() {
     cat >"${MARCUSTACK_CONFIG}" <<EOF
 [source]
@@ -67,8 +67,8 @@ expected_count = 3
 collection_name = "wedding"
 
 [personal]
-site_commit = "$1"
-content_commit = "${CONTENT_SHA}"
+site_ref = "$1"
+content_ref = "main"
 gallery_title = "Wedding"
 EOF
 }
@@ -110,16 +110,19 @@ FAKE
 }
 
 @test "personal.sh builds the site and reports its real path" {
-    local cache="${XDG_CACHE_HOME}/marcustack" real starts npx
-    local header="personal info personal-site ${SITE_SHA:0:12},"
-    header+=" content ${CONTENT_SHA:0:12}"
+    local cache="${XDG_CACHE_HOME}/marcustack" real starts npx i
+    local header="personal info personal-site main ${SITE_SHA:0:12},"
+    header+=" content main ${CONTENT_SHA:0:12}"
     local order="site-checkout content-checkout gallery-index"
     order+=" personal-build personal-verify "
     local head="npx|${cache}/personal-site|--no-install @11ty/eleventy|"
     head+="${cache}/personal-site-content|${REPO_ROOT}/runs/"
     run bash "${REPO_ROOT}/scripts/personal.sh"
     [[ "$status" -eq 0 ]]
-    [[ "${lines[0]}" == *" ${header}" ]]
+    for i in "${!lines[@]}"; do
+        [[ "${lines[i]}" == *" gallery-index success "* ]] && break
+    done
+    [[ "${lines[i + 1]}" == *" ${header}" ]]
     starts="$(awk '$3 == "start" { printf "%s ", $2 }' <<<"$output")"
     [[ "${starts}" == "${order}" ]]
     real="$(cd "${cache}/personal-site/_site" && pwd -P)"
@@ -129,7 +132,7 @@ FAKE
 }
 
 @test "personal.sh stops before npm when a checkout fails" {
-    write_config "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    write_config nosuchbranch
     run bash "${REPO_ROOT}/scripts/personal.sh"
     [[ "$status" -eq 1 ]]
     [[ "$(grep -c '^npm|' "${FAKE_LOG}")" -eq 0 ]]

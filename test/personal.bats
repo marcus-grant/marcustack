@@ -105,8 +105,12 @@ commit_to_origin() {
     git -C "${ORIGIN}" rev-parse HEAD
 }
 
-SITE_SHA="1111111111111111111111111111111111111111"
-CONTENT_SHA="2222222222222222222222222222222222222222"
+# Assert that DIR is checked out at commit SHA.
+head_is() {
+    [[ "$(git -C "${DIR}" rev-parse HEAD)" == "$1" ]]
+}
+
+OLD_SHA="1111111111111111111111111111111111111111"
 
 # Write a valid config with invented values to CONFIG.
 write_config() {
@@ -118,8 +122,8 @@ expected_count = 42
 collection_name = "wedding"
 
 [personal]
-site_commit = "${SITE_SHA}"
-content_commit = "${CONTENT_SHA}"
+site_ref = "v1.2"
+content_ref = "feature/x"
 gallery_title = "Wedding"
 EOF
 }
@@ -144,28 +148,124 @@ assert_refused() {
     [[ -z "${2:-}" || "$output" != *"$2"* ]]
 }
 
-@test "personal_checkout clones an absent DIR and lands on COMMIT" {
-    run personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+@test "personal_checkout clones an absent DIR and lands on main" {
+    run personal_checkout "${DIR}" "${ORIGIN}" main
     [[ "$status" -eq 0 ]]
-    [[ "$(git -C "${DIR}" rev-parse HEAD)" == "${FIRST}" ]]
+    head_is "${FIRST}"
     [[ -z "$(git -C "${DIR}" status --porcelain)" ]]
 }
 
-@test "personal_checkout lands on COMMIT when main has moved past it" {
+@test "personal_checkout lands on a full hash behind main" {
     commit_to_origin two
     run personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
     [[ "$status" -eq 0 ]]
-    [[ "$(git -C "${DIR}" rev-parse HEAD)" == "${FIRST}" ]]
+    head_is "${FIRST}"
     [[ "$(cat "${DIR}/page.txt")" == "one" ]]
 }
 
+@test "personal_checkout builds the newest main on a second run" {
+    personal_checkout "${DIR}" "${ORIGIN}" main
+    local second
+    second="$(commit_to_origin two)"
+    run personal_checkout "${DIR}" "${ORIGIN}" main
+    [[ "$status" -eq 0 ]]
+    head_is "${second}"
+}
+
+@test "personal_checkout checks out another branch" {
+    local side
+    git -C "${ORIGIN}" checkout -q -b side
+    side="$(commit_to_origin side)"
+    git -C "${ORIGIN}" checkout -q main
+    run personal_checkout "${DIR}" "${ORIGIN}" side
+    [[ "$status" -eq 0 ]]
+    head_is "${side}"
+}
+
+@test "personal_checkout checks out a tag" {
+    git -C "${ORIGIN}" tag v1 "${FIRST}"
+    commit_to_origin two
+    run personal_checkout "${DIR}" "${ORIGIN}" v1
+    [[ "$status" -eq 0 ]]
+    head_is "${FIRST}"
+}
+
+@test "personal_checkout checks out an annotated tag" {
+    git -C "${ORIGIN}" tag -a -m release v2 "${FIRST}"
+    commit_to_origin two
+    run personal_checkout "${DIR}" "${ORIGIN}" v2
+    [[ "$status" -eq 0 ]]
+    head_is "${FIRST}"
+}
+
+@test "personal_checkout checks out a short hash" {
+    commit_to_origin two
+    run personal_checkout "${DIR}" "${ORIGIN}" "${FIRST:0:7}"
+    [[ "$status" -eq 0 ]]
+    head_is "${FIRST}"
+}
+
+@test "personal_checkout follows a tag moved on the origin" {
+    git -C "${ORIGIN}" tag v1 "${FIRST}"
+    personal_checkout "${DIR}" "${ORIGIN}" v1
+    local second
+    second="$(commit_to_origin two)"
+    git -C "${ORIGIN}" tag -f v1 "${second}" >/dev/null
+    run personal_checkout "${DIR}" "${ORIGIN}" v1
+    [[ "$status" -eq 0 ]]
+    head_is "${second}"
+}
+
+@test "personal_checkout refuses a branch deleted on the origin" {
+    git -C "${ORIGIN}" branch side "${FIRST}"
+    personal_checkout "${DIR}" "${ORIGIN}" side
+    git -C "${ORIGIN}" branch -q -D side
+    run personal_checkout "${DIR}" "${ORIGIN}" side
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"side"*"${ORIGIN}"* ]]
+}
+
+@test "personal_checkout refuses a tag deleted on the origin" {
+    git -C "${ORIGIN}" tag v1 "${FIRST}"
+    personal_checkout "${DIR}" "${ORIGIN}" v1
+    git -C "${ORIGIN}" tag -d v1 >/dev/null
+    run personal_checkout "${DIR}" "${ORIGIN}" v1
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"v1"*"${ORIGIN}"* ]]
+}
+
+@test "personal_checkout refuses a branch and a tag of one name apart" {
+    local second
+    second="$(commit_to_origin two)"
+    git -C "${ORIGIN}" branch rel "${FIRST}"
+    git -C "${ORIGIN}" tag rel "${second}"
+    run personal_checkout "${DIR}" "${ORIGIN}" rel
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"both a branch and a tag"* ]]
+}
+
+@test "personal_checkout accepts a branch and a tag of one name together" {
+    git -C "${ORIGIN}" branch rel "${FIRST}"
+    git -C "${ORIGIN}" tag rel "${FIRST}"
+    commit_to_origin two
+    run personal_checkout "${DIR}" "${ORIGIN}" rel
+    [[ "$status" -eq 0 ]]
+    head_is "${FIRST}"
+}
+
+@test "personal_checkout refuses an unknown name naming it and the URL" {
+    run personal_checkout "${DIR}" "${ORIGIN}" nosuch
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"nosuch"*"${ORIGIN}"* ]]
+}
+
 @test "personal_checkout second run removes edited, untracked and ignored" {
-    personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+    personal_checkout "${DIR}" "${ORIGIN}" main
     printf 'edited\n' >"${DIR}/page.txt"
     printf 'x\n' >"${DIR}/untracked.txt"
     mkdir -p "${DIR}/build"
     printf 'x\n' >"${DIR}/build/old.html"
-    run personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+    run personal_checkout "${DIR}" "${ORIGIN}" main
     [[ "$status" -eq 0 ]]
     [[ "$(cat "${DIR}/page.txt")" == "one" ]]
     [[ ! -e "${DIR}/untracked.txt" ]]
@@ -175,21 +275,21 @@ assert_refused() {
 @test "personal_checkout clean removes a symlink but leaves its target" {
     mkdir -p "${TEST_TMP}/target"
     printf 'keep\n' >"${TEST_TMP}/target/keep.txt"
-    personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+    personal_checkout "${DIR}" "${ORIGIN}" main
     ln -s "${TEST_TMP}/target" "${DIR}/link"
-    run personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+    run personal_checkout "${DIR}" "${ORIGIN}" main
     [[ "$status" -eq 0 ]]
     [[ ! -L "${DIR}/link" ]]
     [[ "$(cat "${TEST_TMP}/target/keep.txt")" == "keep" ]]
 }
 
-@test "personal_checkout finds a commit fetched only on the second run" {
-    personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+@test "personal_checkout finds a hash fetched only on the second run" {
+    personal_checkout "${DIR}" "${ORIGIN}" main
     local second
     second="$(commit_to_origin two)"
     run personal_checkout "${DIR}" "${ORIGIN}" "${second}"
     [[ "$status" -eq 0 ]]
-    [[ "$(git -C "${DIR}" rev-parse HEAD)" == "${second}" ]]
+    head_is "${second}"
 }
 
 @test "personal_checkout refuses a plain folder inside another repository" {
@@ -197,7 +297,7 @@ assert_refused() {
     git clone -q "${ORIGIN}" "${outer}"
     printf 'edited\n' >"${outer}/page.txt"
     mkdir -p "${outer}/inner"
-    run personal_checkout "${outer}/inner" "${ORIGIN}" "${FIRST}"
+    run personal_checkout "${outer}/inner" "${ORIGIN}" main
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"top of its own repository"* ]]
     [[ "$(cat "${outer}/page.txt")" == "edited" ]]
@@ -209,34 +309,24 @@ assert_refused() {
     mkdir -p "${DIR%/*}"
     git clone -q "${other}" "${DIR}"
     printf 'edited\n' >"${DIR}/page.txt"
-    run personal_checkout "${DIR}" "${ORIGIN}" "${FIRST}"
+    run personal_checkout "${DIR}" "${ORIGIN}" main
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"origin"* ]]
     [[ "$(cat "${DIR}/page.txt")" == "edited" ]]
 }
 
-@test "personal_checkout refuses a commit on another branch" {
-    local side
-    git -C "${ORIGIN}" checkout -q -b side
-    side="$(commit_to_origin side)"
-    git -C "${ORIGIN}" checkout -q main
-    run personal_checkout "${DIR}" "${ORIGIN}" "${side}"
+@test "personal_checkout refuses an unknown hash naming it and the URL" {
+    local hash="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    run personal_checkout "${DIR}" "${ORIGIN}" "${hash}"
     [[ "$status" -eq 1 ]]
-    [[ "$output" == *"not on origin/main"* ]]
-}
-
-@test "personal_checkout refuses an unknown commit" {
-    run personal_checkout "${DIR}" "${ORIGIN}" \
-        "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-    [[ "$status" -eq 1 ]]
-    [[ "$output" == *"not on origin/main"* ]]
+    [[ "$output" == *"${hash}"*"${ORIGIN}"* ]]
 }
 
 @test "personal_config sets all five variables from valid settings" {
     write_config
     personal_config "${CONFIG}"
-    [[ "${PERSONAL_SITE_COMMIT}" == "${SITE_SHA}" ]]
-    [[ "${PERSONAL_CONTENT_COMMIT}" == "${CONTENT_SHA}" ]]
+    [[ "${PERSONAL_SITE_REF}" == "v1.2" ]]
+    [[ "${PERSONAL_CONTENT_REF}" == "feature/x" ]]
     [[ "${PERSONAL_GALLERY_TITLE}" == "Wedding" ]]
     [[ "${PERSONAL_COLLECTION}" == "wedding" ]]
     [[ "${PERSONAL_PHOTO_COUNT}" == "42" ]]
@@ -247,18 +337,29 @@ assert_refused() {
     assert_refused "${TEST_TMP}/absent.toml"
 }
 
-@test "personal_config refuses a missing site_commit" {
+@test "personal_config defaults both refs to main" {
     write_config
-    set_line site_commit
-    run personal_config "${CONFIG}"
-    assert_refused site_commit
+    set_line site_ref
+    set_line content_ref
+    personal_config "${CONFIG}"
+    [[ "${PERSONAL_SITE_REF}" == "main" ]]
+    [[ "${PERSONAL_CONTENT_REF}" == "main" ]]
 }
 
-@test "personal_config refuses a missing content_commit" {
+@test "personal_config refuses an old site_commit naming site_ref" {
     write_config
-    set_line content_commit
+    printf 'site_commit = "%s"\n' "${OLD_SHA}" >>"${CONFIG}"
     run personal_config "${CONFIG}"
-    assert_refused content_commit
+    assert_refused site_commit "${OLD_SHA}"
+    [[ "$output" == *"site_ref"* ]]
+}
+
+@test "personal_config refuses an old content_commit naming content_ref" {
+    write_config
+    printf 'content_commit = "%s"\n' "${OLD_SHA}" >>"${CONFIG}"
+    run personal_config "${CONFIG}"
+    assert_refused content_commit "${OLD_SHA}"
+    [[ "$output" == *"content_ref"* ]]
 }
 
 @test "personal_config refuses a missing gallery_title" {
@@ -282,19 +383,18 @@ assert_refused() {
     assert_refused expected_count
 }
 
-@test "personal_config refuses a malformed site_commit" {
+@test "personal_config refuses a malformed site_ref" {
     write_config
-    local upper="ABCDEF1111111111111111111111111111111111"
-    set_line site_commit "site_commit = \"${upper}\""
+    set_line site_ref 'site_ref = "-delete"'
     run personal_config "${CONFIG}"
-    assert_refused site_commit "${upper}"
+    assert_refused site_ref -delete
 }
 
-@test "personal_config refuses a malformed content_commit" {
+@test "personal_config refuses a malformed content_ref" {
     write_config
-    set_line content_commit 'content_commit = "2222abc"'
+    set_line content_ref 'content_ref = "main^"'
     run personal_config "${CONFIG}"
-    assert_refused content_commit 2222abc
+    assert_refused content_ref 'main^'
 }
 
 @test "personal_config refuses an empty gallery_title" {

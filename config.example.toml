@@ -33,10 +33,10 @@ version = "v0.0.6"
 [personal]
 # Read only by the personal-site build.
 # It also reads collection_name and expected_count from above.
-# The personal-site and personal-site-content commits to build: full
-# 40 digit IDs, each on its repository's main branch.
-# site_commit = "0000000000000000000000000000000000000000"
-# content_commit = "0000000000000000000000000000000000000000"
+# What to build of personal-site and personal-site-content.
+# Each is a branch, a tag or a commit hash. Optional; main when absent.
+# site_ref = "main"
+# content_ref = "main"
 # Title of the gallery in the site's gallery list.
 # Plain text, without a double quote or a backslash.
 # gallery_title = "Wedding"

@@ -65,6 +65,6 @@ tofu-apply:
 pipeline *ARGS:
     bash scripts/pipeline.sh {{ARGS}}
 
-# Build personal-site from its pinned commits; uploads nothing
+# Build personal-site from its configured refs; uploads nothing
 personal-build:
     bash scripts/personal.sh

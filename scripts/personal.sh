@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds personal-site from the commits pinned in the config and checks
-# the result. It uploads nothing and reads no credential.
+# Builds personal-site from the refs in the config and checks the
+# result. It uploads nothing and reads no credential.
 #
 # Author: Marcus Grant
 # Created: 2026-12-27
@@ -27,8 +27,6 @@ output_init "${IS_TTY}"
 
 CONFIG_DEFAULT="${XDG_CONFIG_HOME:-${HOME}/.config}/marcustack/config.toml"
 personal_config "${MARCUSTACK_CONFIG:-${CONFIG_DEFAULT}}" || exit 1
-output_emit personal info "personal-site ${PERSONAL_SITE_COMMIT:0:12}," \
-    "content ${PERSONAL_CONTENT_COMMIT:0:12}"
 
 CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/marcustack"
 SITE="${CACHE}/personal-site"
@@ -40,11 +38,18 @@ export STAGE_RUN_DIR
 INDEX="${STAGE_RUN_DIR}/gallery-index.json"
 
 run_stage site-checkout -- personal_checkout \
-    "${SITE}" "${SITE_URL}" "${PERSONAL_SITE_COMMIT}"
+    "${SITE}" "${SITE_URL}" "${PERSONAL_SITE_REF}"
 run_stage content-checkout -- personal_checkout \
-    "${CONTENT}" "${CONTENT_URL}" "${PERSONAL_CONTENT_COMMIT}"
+    "${CONTENT}" "${CONTENT_URL}" "${PERSONAL_CONTENT_REF}"
 run_stage gallery-index -- personal_gallery_index "${INDEX}"
 halt_on_failure personal
+
+# The commits are known only now, from what the checkouts landed on.
+SITE_HEAD="$(git -C "${SITE}" rev-parse HEAD)"
+CONTENT_HEAD="$(git -C "${CONTENT}" rev-parse HEAD)"
+output_emit personal info \
+    "personal-site ${PERSONAL_SITE_REF} ${SITE_HEAD:0:12}," \
+    "content ${PERSONAL_CONTENT_REF} ${CONTENT_HEAD:0:12}"
 
 run_stage personal-build -- personal_build "${SITE}" "${CONTENT}" "${INDEX}"
 halt_on_failure personal
