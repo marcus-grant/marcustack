@@ -1,6 +1,7 @@
 # Serves the gallery on marcusgrant.se, from its existing pull zone.
 # The pull zone itself is not managed here. Only the hostname and the
-# one edge rule below are, so its settings and other rules are safe.
+# edge rules OpenTofu created are, so its settings and other rules are
+# safe.
 #
 # Author: Marcus Grant
 # Created: 2026-12-25
@@ -29,9 +30,10 @@ resource "bunnynet_pullzone_hostname" "apex" {
   depends_on = [bunnynet_dns_record.pullzone]
 }
 
-# Temporary, until personal-site serves the front page.
+# Off, since personal-site serves the front page. It is kept because
+# just tofu-apply refuses deletes, and it is a quick way back.
 resource "bunnynet_pullzone_edgerule" "front_page" {
-  enabled     = true
+  enabled     = false
   pullzone    = var.site_pullzone_id
   description = "Front page to the wedding gallery (OpenTofu)"
   match_type  = "MatchAny"
