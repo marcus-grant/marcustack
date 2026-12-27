@@ -2,6 +2,7 @@
 # Tests for the personal-site build library. The checkout tests use
 # real git on local repositories in a temporary directory, with no user
 # or system git config. The config tests read an invented config file.
+# The upload tests use a fake rclone, so nothing leaves the machine.
 #
 # Author: Marcus Grant
 # Created: 2026-12-26
@@ -30,6 +31,7 @@ setup() {
     mkdir -p "${SPACED}"
     make_fakes
     source scripts/lib/config.sh
+    source scripts/lib/upload.sh
     source scripts/lib/personal.sh
 }
 
@@ -98,6 +100,40 @@ make_site() {
     printf 'body {}\n' >"${OUT}/css/post-def456.css"
 }
 
+# Prepare an upload: a valid site, a config file and a fake rclone.
+# The fake logs each call as one line in RCLONE_LOG, its arguments
+# joined by "|", and prints its last one, which holds the zone name.
+# FAKE_RCLONE_FAIL is the number of the call that exits 3.
+make_upload() {
+    make_site
+    CONF="${SPACED}/rclone.conf"
+    : >"${CONF}"
+    export RCLONE_LOG="${TEST_TMP}/rclone.log"
+    : >"${RCLONE_LOG}"
+    mkdir -p "${TEST_TMP}/rclone-bin"
+    cat >"${TEST_TMP}/rclone-bin/rclone" <<'FAKE'
+#!/usr/bin/env bash
+(IFS='|'; printf '%s\n' "$*") >>"${RCLONE_LOG}"
+printf 'INFO  : %s: done\n' "${@: -1}"
+printf 'ERROR : %s: retried\n' "${@: -1}" >&2
+[[ "$(wc -l <"${RCLONE_LOG}")" -ne "${FAKE_RCLONE_FAIL:-0}" ]] || exit 3
+FAKE
+    chmod +x "${TEST_TMP}/rclone-bin/rclone"
+    PATH="${TEST_TMP}/rclone-bin:${PATH}"
+}
+
+# Run personal_upload in log mode with invented zones, DRY as given.
+run_upload() {
+    output_init 0
+    run personal_upload "${OUT}" "${CONF}" secret-own secret-gallery 7 "$1"
+}
+
+# Assert that the last run failed before any rclone call.
+assert_no_upload() {
+    [[ "$status" -eq 1 ]]
+    [[ ! -s "${RCLONE_LOG}" ]]
+}
+
 # Commit TEXT as page.txt on the origin's current branch; print its ID.
 commit_to_origin() {
     printf '%s\n' "$1" >"${ORIGIN}/page.txt"
@@ -141,7 +177,20 @@ set_line() {
     mv "${tmp}" "${CONFIG}"
 }
 
-# Assert that personal_config failed naming KEY, without VALUE if given.
+# Write a valid deploy config with invented values to CONFIG.
+write_deploy_config() {
+    cat >"${CONFIG}" <<EOF
+[tofu]
+personal_zone_name = "test-personal"
+
+[deploy]
+pics_zone = "Test-Pics"
+site_zone = "Test-Site"
+rclone_stall_seconds = 25
+EOF
+}
+
+# Assert that the last run failed naming KEY, without VALUE if given.
 assert_refused() {
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"$1"* ]]
@@ -446,6 +495,113 @@ assert_refused() {
     assert_refused gallery_title draft
 }
 
+@test "personal_deploy_config sets all three variables" {
+    write_deploy_config
+    personal_deploy_config "${CONFIG}"
+    [[ "${PERSONAL_ZONE}" == "test-personal" ]]
+    [[ "${PERSONAL_GALLERY_ZONE}" == "Test-Site" ]]
+    [[ "${PERSONAL_STALL}" == "25" ]]
+}
+
+@test "personal_deploy_config refuses a missing file naming it" {
+    run personal_deploy_config "${TEST_TMP}/absent.toml"
+    assert_refused "${TEST_TMP}/absent.toml"
+}
+
+@test "personal_deploy_config defaults the stall to 10" {
+    write_deploy_config
+    set_line rclone_stall_seconds
+    personal_deploy_config "${CONFIG}"
+    [[ "${PERSONAL_STALL}" == "10" ]]
+}
+
+@test "personal_deploy_config refuses a missing personal_zone_name" {
+    write_deploy_config
+    set_line personal_zone_name
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name
+}
+
+@test "personal_deploy_config refuses a missing site_zone" {
+    write_deploy_config
+    set_line site_zone
+    run personal_deploy_config "${CONFIG}"
+    assert_refused site_zone
+}
+
+@test "personal_deploy_config refuses a missing pics_zone" {
+    write_deploy_config
+    set_line pics_zone
+    run personal_deploy_config "${CONFIG}"
+    assert_refused pics_zone
+}
+
+@test "personal_deploy_config refuses capitals in personal_zone_name" {
+    write_deploy_config
+    set_line personal_zone_name 'personal_zone_name = "Bad-Zone"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name Bad-Zone
+}
+
+@test "personal_deploy_config refuses a 3 letter personal_zone_name" {
+    write_deploy_config
+    set_line personal_zone_name 'personal_zone_name = "xqz"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name xqz
+}
+
+@test "personal_deploy_config refuses a malformed site_zone" {
+    write_deploy_config
+    set_line site_zone 'site_zone = "bad/zone"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused site_zone bad/zone
+}
+
+@test "personal_deploy_config refuses a pics_zone with a comment after it" {
+    write_deploy_config
+    set_line pics_zone 'pics_zone = "test-personal" # photos'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused pics_zone test-personal
+}
+
+@test "personal_deploy_config refuses a malformed rclone_stall_seconds" {
+    write_deploy_config
+    set_line rclone_stall_seconds 'rclone_stall_seconds = 12x'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused rclone_stall_seconds 12x
+}
+
+@test "personal_deploy_config refuses an rclone_stall_seconds of 0" {
+    write_deploy_config
+    set_line rclone_stall_seconds 'rclone_stall_seconds = 0'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused rclone_stall_seconds
+}
+
+@test "personal_deploy_config refuses the gallery's site_zone" {
+    write_deploy_config
+    set_line site_zone 'site_zone = "test-personal"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name test-personal
+    [[ "$output" == *"site_zone"* ]]
+}
+
+@test "personal_deploy_config refuses the gallery's pics_zone" {
+    write_deploy_config
+    set_line pics_zone 'pics_zone = "test-personal"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name test-personal
+    [[ "$output" == *"pics_zone"* ]]
+}
+
+@test "personal_deploy_config ignores case when comparing zones" {
+    write_deploy_config
+    set_line pics_zone 'pics_zone = "Test-Personal"'
+    run personal_deploy_config "${CONFIG}"
+    assert_refused personal_zone_name Test-Personal
+    [[ "$output" == *"pics_zone"* ]]
+}
+
 @test "personal_gallery_index writes the exact JSON" {
     PERSONAL_GALLERY_TITLE="Wedding"
     PERSONAL_COLLECTION="wedding"
@@ -619,6 +775,54 @@ assert_refused() {
     [[ "$output" == *"/gallery/a.b/"* ]]
 }
 
+@test "personal_verify refuses an extra file in gallery" {
+    make_site
+    printf 'x\n' >"${OUT}/gallery/extra.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/extra.html"* ]]
+}
+
+@test "personal_verify refuses a hidden file in gallery" {
+    make_site
+    printf 'x\n' >"${OUT}/gallery/.hidden"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/.hidden"* ]]
+}
+
+@test "personal_verify refuses an extra folder in gallery" {
+    make_site
+    mkdir "${OUT}/gallery/wedding"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/wedding"* ]]
+}
+
+@test "personal_verify refuses a galleries folder" {
+    make_site
+    mkdir "${OUT}/galleries"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/galleries"* ]]
+}
+
+@test "personal_verify refuses a pics folder" {
+    make_site
+    mkdir "${OUT}/pics"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/pics"* ]]
+}
+
+@test "personal_verify refuses pics as a broken symlink" {
+    make_site
+    ln -s "${TEST_TMP}/absent" "${OUT}/pics"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/pics"* ]]
+}
+
 @test "personal_verify refuses a missing stylesheet linked from any page" {
     make_site
     rm "${OUT}/css/post-def456.css"
@@ -636,4 +840,101 @@ assert_refused() {
     run personal_verify "${OUT}"
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"/css/"* ]]
+}
+
+@test "personal_upload makes the four calls, complete and in order" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    local common="-v|--stats|0|--checksum|--config|${CONF}"
+    common+="|--contimeout|7s|--timeout|7s"
+    local omit="--exclude|/gallery/**|--exclude|.gitkeep"
+    local dest="${OUT}|personal:secret-own"
+    local page="gallery/index.html" lines
+    mapfile -t lines <"${RCLONE_LOG}"
+    [[ "${#lines[@]}" -eq 4 ]]
+    [[ "${lines[0]}" == "copy|${common}|${omit}|--exclude|*.html|${dest}" ]]
+    [[ "${lines[1]}" == "copy|${common}|${omit}|${dest}" ]]
+    [[ "${lines[2]}" == \
+        "copyto|${common}|${OUT}/${page}|site:secret-gallery/${page}" ]]
+    [[ "${lines[3]}" == "sync|${common}|${omit}|${dest}" ]]
+}
+
+@test "personal_upload syncs only last, and never to the site remote" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    [[ "$(grep -c '^sync|' "${RCLONE_LOG}")" -eq 1 ]]
+    [[ "$(tail -n 1 "${RCLONE_LOG}")" == "sync|"* ]]
+    [[ "$(grep -c '^sync|.*|site:' "${RCLONE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_upload passes --dry-run on all four calls with DRY 1" {
+    make_upload
+    run_upload 1
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${RCLONE_LOG}")" -eq 4 ]]
+    [[ "$(grep -cF -- '|--dry-run|' "${RCLONE_LOG}")" -eq 4 ]]
+}
+
+@test "personal_upload passes --dry-run on no call with DRY 0" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${RCLONE_LOG}")" -eq 4 ]]
+    [[ "$(grep -cF -- '--dry-run' "${RCLONE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_upload stops after a failing second call" {
+    make_upload
+    export FAKE_RCLONE_FAIL=2
+    run_upload 0
+    [[ "$status" -eq 1 ]]
+    [[ "$(wc -l <"${RCLONE_LOG}")" -eq 2 ]]
+}
+
+@test "personal_upload makes no call when personal_verify fails" {
+    make_upload
+    mkdir "${OUT}/pics"
+    run_upload 0
+    assert_no_upload
+    [[ "$output" == *"${OUT}/pics"* ]]
+}
+
+@test "personal_upload makes no call with an unreadable CONF" {
+    make_upload
+    rm "${CONF}"
+    run_upload 0
+    assert_no_upload
+    [[ "$output" == *"${CONF}"* ]]
+}
+
+@test "personal_upload makes no call with a DRY other than 0 or 1" {
+    make_upload
+    run_upload ""
+    assert_no_upload
+    [[ "$output" == *"DRY"* ]]
+    run_upload true
+    assert_no_upload
+    [[ "$output" == *"DRY"* ]]
+}
+
+@test "personal_upload makes no call with an empty zone" {
+    make_upload
+    run personal_upload "${OUT}" "${CONF}" "" secret-gallery 7 0
+    assert_no_upload
+    [[ "$output" == *"zone"* ]]
+    run personal_upload "${OUT}" "${CONF}" secret-own "" 7 0
+    assert_no_upload
+    [[ "$output" == *"zone"* ]]
+}
+
+@test "personal_upload never prints a zone name in log mode" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"personal:<zone>: done"* ]]
+    [[ "$output" == *"site:<zone>/gallery/index.html: retried"* ]]
+    [[ "$output" != *"secret-own"* ]]
+    [[ "$output" != *"secret-gallery"* ]]
 }

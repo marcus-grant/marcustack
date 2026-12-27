@@ -6,7 +6,11 @@
 # Nothing in the folder changes before those checks pass.
 # Also reads the build's settings, writes the gallery list, builds the
 # site with Eleventy and checks what it built.
+# Reads the deploy's settings separately, so building needs none of them.
+# Uploads the built site with rclone.
 # Uses _cfg_get from config.sh, which must be sourced first.
+# personal_upload uses _rclone_precheck and _rclone_redacted from
+# upload.sh, which must be sourced first too. Building does not need it.
 #
 # Author: Marcus Grant
 # Created: 2026-12-26
@@ -75,6 +79,52 @@ personal_config() {
     fi
 }
 
+# Set PERSONAL_ZONE, PERSONAL_GALLERY_ZONE and PERSONAL_STALL from FILE.
+# Refuses a PERSONAL_ZONE that is one of the gallery's zones: the upload
+# deletes whatever personal-site does not have, so it would lose photos.
+# Returns 0, or 1 naming the file or the first bad key.
+personal_deploy_config() {
+    local file="$1"
+    local pics key zone
+    PERSONAL_ZONE="" PERSONAL_GALLERY_ZONE="" PERSONAL_STALL=""
+    if [[ ! -f "${file}" ]]; then
+        _personal_bad "config file not found: ${file}"
+        return 1
+    fi
+    PERSONAL_ZONE="$(_cfg_get "${file}" tofu personal_zone_name)"
+    PERSONAL_GALLERY_ZONE="$(_cfg_get "${file}" deploy site_zone)"
+    pics="$(_cfg_get "${file}" deploy pics_zone)"
+    PERSONAL_STALL="$(_cfg_get "${file}" deploy rclone_stall_seconds)"
+    : "${PERSONAL_STALL:=10}"
+    # The same rule as _tofu_config in tofu.sh, which creates the zone.
+    if [[ ! "${PERSONAL_ZONE}" =~ ^[a-z0-9-]{4,}$ ]]; then
+        _personal_bad "config [tofu] personal_zone_name must be 4 or more" \
+            "lower case letters, digits and dashes"
+        return 1
+    fi
+    for key in site_zone pics_zone; do
+        zone="${PERSONAL_GALLERY_ZONE}"
+        [[ "${key}" == "pics_zone" ]] && zone="${pics}"
+        # A missing or misread name would pass the comparison below.
+        if [[ ! "${zone}" =~ ^[A-Za-z0-9-]+$ ]]; then
+            _personal_bad "config [deploy] ${key} must be letters, digits" \
+                "and dashes"
+            return 1
+        fi
+        # PERSONAL_ZONE has no capitals, so this ignores case.
+        if [[ "${zone,,}" == "${PERSONAL_ZONE}" ]]; then
+            _personal_bad "config [tofu] personal_zone_name must not be" \
+                "the same zone as [deploy] ${key}"
+            return 1
+        fi
+    done
+    if [[ ! "${PERSONAL_STALL}" =~ ^[1-9][0-9]*$ ]]; then
+        _personal_bad "config [deploy] rclone_stall_seconds must be a" \
+            "whole number, 1 or more"
+        return 1
+    fi
+}
+
 # Write the gallery list from the PERSONAL_* variables to FILE.
 # Its shape is defined by personal-site, in doc/design/gallery-index.md.
 # Returns 0, or 1 naming FILE when it cannot be written.
@@ -139,13 +189,34 @@ personal_build() {
 # Check the built site in OUT, the _site folder, for PERSONAL_COLLECTION.
 # Both index pages must have content, the gallery page must link to the
 # collection, and every linked /css/ file must exist, at least one.
+# Nothing may sit at an address that belongs to the gallery's zones: it
+# would be built and never be served.
 # Returns 0, or 1 naming the first problem.
 personal_verify() {
-    local out="$1" page href path found=0
+    local out="$1" page href path extra found=0
     local url="${PERSONAL_DOMAIN_URL}/gallery/${PERSONAL_COLLECTION}/"
     for page in "${out}/index.html" "${out}/gallery/index.html"; do
         if [[ ! -s "${page}" ]]; then
             _personal_bad "missing or empty: ${page}"
+            return 1
+        fi
+    done
+    # The slash after gallery makes find enter it even as a symlink.
+    if ! extra="$(find "${out}/gallery/" -mindepth 1 -maxdepth 1 \
+        ! -name index.html -print -quit)"; then
+        _personal_bad "cannot list ${out}/gallery"
+        return 1
+    fi
+    if [[ -n "${extra}" ]]; then
+        _personal_bad "belongs to the gallery's zones, would never be" \
+            "served: ${extra}"
+        return 1
+    fi
+    for path in "${out}/galleries" "${out}/pics"; do
+        # -e is false for a broken symlink.
+        if [[ -e "${path}" || -L "${path}" ]]; then
+            _personal_bad "belongs to the gallery's zones, would never be" \
+                "served: ${path}"
             return 1
         fi
     done
@@ -169,6 +240,46 @@ personal_verify() {
         _personal_bad "no page links a stylesheet under /css/: ${out}"
         return 1
     fi
+}
+
+# Upload the built site in OUT with rclone, using its config file CONF.
+# Args: OUT CONF ZONE GALLERY_ZONE STALL DRY.
+# All of it goes to ZONE, except the gallery page, which the gallery's
+# site zone GALLERY_ZONE serves. STALL is rclone's timeout in seconds.
+# DRY is 1 to change nothing, 0 to upload.
+# Returns 0, or 1 at the first failure; later calls are not made.
+personal_upload() {
+    local out="$1" conf="$2" zone="$3" gallery_zone="$4" stall="$5" dry="$6"
+    local page="gallery/index.html"
+    # Anything else could be a dry run misspelled.
+    if [[ "${dry}" != "0" && "${dry}" != "1" ]]; then
+        _personal_bad "DRY must be 0 or 1"
+        return 1
+    fi
+    # Without a zone the sync would reach the top level of the remote.
+    if [[ -z "${zone}" || -z "${gallery_zone}" ]]; then
+        _personal_bad "upload needs both zone names; one is empty"
+        return 1
+    fi
+    _rclone_precheck "${conf}" || return 1
+    personal_verify "${out}" || return 1
+    local -a flags=(--checksum --config "${conf}"
+        --contimeout "${stall}s" --timeout "${stall}s")
+    [[ "${dry}" == "0" ]] || flags+=(--dry-run)
+    # Never add --include: rclone does not define the order when it is
+    # mixed with --exclude, and the gallery page then lands in ZONE.
+    local -a skip=(--exclude "/gallery/**" --exclude .gitkeep)
+    # The order matters: stylesheets are in place before a page names
+    # them, and only the last call deletes anything.
+    _rclone_redacted "${zone}" copy "${flags[@]}" "${skip[@]}" \
+        --exclude "*.html" "${out}" "personal:${zone}" || return 1
+    _rclone_redacted "${zone}" copy "${flags[@]}" "${skip[@]}" \
+        "${out}" "personal:${zone}" || return 1
+    # copyto, never sync: a sync here would delete the galleries.
+    _rclone_redacted "${gallery_zone}" copyto "${flags[@]}" \
+        "${out}/${page}" "site:${gallery_zone}/${page}" || return 1
+    _rclone_redacted "${zone}" sync "${flags[@]}" "${skip[@]}" \
+        "${out}" "personal:${zone}" || return 1
 }
 
 # Run git so a login request fails instead of prompting.

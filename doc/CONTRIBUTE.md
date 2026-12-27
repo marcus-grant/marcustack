@@ -60,7 +60,13 @@ The test suite needs none of these three.
 
 `just personal-build` needs `git`, Node 22.13 or later, `npm`, `uv` and
 network access.
-Its tests use fakes for `node`, `npm` and `uv`.
+`just personal-dry-run` and `just personal-deploy` also need `rclone`.
+Their tests use fakes for `node`, `npm`, `uv` and `rclone`.
+
+`rclone.conf` has one remote per S3 zone:
+
+- `site`, for the gallery's site zone,
+- `personal`, for personal-site's zone.
 
 `python3` is needed by `scripts/hook/commit-msg` on the machine you
 commit from, and may be ported to a static binary later.

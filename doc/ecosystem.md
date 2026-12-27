@@ -21,9 +21,11 @@ Queued work is in `doc/TODO.md`.
   - The site zone syncs over rclone; the pics zone uploads over curl.
 - **personal-site** / **personal-site-content** (11ty):
   - renderer and content, `marcusgrant.se`.
-  - Active.
-  - marcustack builds it with `just personal-build`.
-    - It does not deploy it yet.
+  - Active, and live.
+  - marcustack builds and deploys it with `just personal-deploy`.
+    - `just personal-build` only builds it.
+    - `just personal-dry-run` shows what a deploy would change.
+  - It has no 404 page, so visitors see Bunny's.
   - Its MVP is static-only and CDN-only.
   - Micropub is deferred, since it needs compute.
     - It is planned in personal-site's own docs.
@@ -182,7 +184,7 @@ It was retired deliberately when the site zone moved to S3.
   - The site and pics zones are shared by every gallery collection;
     - each collection is a subtree keyed by collection name.
     - Zone-per-gallery is rejected as needless.
-  - personal-site has the third, under "The gallery on marcusgrant.se".
+  - personal-site has the third, under "marcusgrant.se".
   - They converge later, under "Target architecture".
 - Edge rules on the site pull zone, all collection-generic:
   - 302 `*/pics/*/original/*` and `*/pics/*/display/*` to the pics pull zone,
@@ -197,17 +199,14 @@ It was retired deliberately when the site zone moved to S3.
       - so a bare `*.*` negation matches every request via the hostname's dots.
     - Anchor negative patterns past the host: `*/gallery/*.*`.
 
-### The gallery on marcusgrant.se
+### marcusgrant.se
 
+personal-site and the galleries are both live on this one domain.
 The site pull zone answers for `marcusgrant.se` as well as its own name.
-OpenTofu manages five things for that, in `tofu/`:
+OpenTofu manages these things for that, in `tofu/`:
 
 - the apex DNS record, which points at the pull zone,
 - the hostname on the pull zone, with a managed certificate,
-- a 302 from the front page to `/gallery/wedding/`.
-  - It is temporary, until personal-site serves the front page.
-  - It will be disabled, not deleted.
-    - `just tofu-apply` refuses deletes.
 - personal-site's storage zone, in `tofu/personal.tf`.
   - S3 type, Edge tier, Frankfurt, replicated to New York.
     - The same as the gallery's site zone.
@@ -216,12 +215,51 @@ OpenTofu manages five things for that, in `tofu/`:
 - an edge rule that fetches from that zone.
   - It uses Bunny's `OriginStorage` action.
     - The action takes the zone's ID first and its name second.
-  - For now it covers only `/origin-test/`.
-    - That path is unused; it proves the routing.
+- two edge rules that revalidate HTML.
+  - They are under "HTML revalidation at the edge".
+- a 302 from the front page to `/gallery/wedding/`, which is off.
+  - personal-site serves the front page.
+  - The rule is kept because `just tofu-apply` refuses deletes.
+    - It is also a quick way back for the front page.
 
 The pull zone itself, its settings and the rules under "Settled
 Deployment Decisions" are not managed.
 Its number and name live in the local config, under `[tofu]`.
+
+How the domain is split:
+
+- These stay on the gallery's zones:
+  - `/gallery`, without the final slash,
+  - everything under `/gallery/`, `/galleries/` and `/pics/`.
+- Every other address comes from personal-site's zone.
+- The split covers `marcusgrant.se` only.
+  - The pull zone's older hostname keeps serving just the galleries.
+- The rule's exclusions name the host.
+  - A bare `*/gallery/*` also matches deeper paths.
+    - `/post/gallery/` is one.
+- `/about` and `/about/` both return the page.
+  - Bunny storage serves a folder's `index.html` for both.
+  - So no redirect rule is needed.
+
+The gallery list page, `/gallery/`, crosses that split:
+
+- personal-site builds it, but it is stored in the gallery's site zone.
+- It also shows on the pull zone's older hostname, without its styles.
+  - Stylesheets are served on `marcusgrant.se` only.
+  - Nothing links to it there.
+
+`just personal-deploy` uploads in this order:
+
+1. Everything but HTML, to personal-site's zone.
+2. The HTML, to the same zone.
+3. The gallery list page, alone, to the gallery's site zone.
+4. A sync of personal-site's zone, which deletes what the build lacks.
+
+- So stylesheets are in place before a page names them.
+- Only the last step deletes anything.
+- Neither deploy deletes the other's files.
+  - The list page is copied, never synced.
+  - The gallery deploy syncs only its own collection folders.
 
 ### Infrastructure under OpenTofu
 
@@ -242,7 +280,7 @@ Each moves when a task first touches it.
 The DNS for `marcusgrant.se` is on Bunny.
 
 - The canonical host is the apex, `https://marcusgrant.se`.
-  - `www` redirects to it.
+  - `www` will redirect to it; see `doc/TODO.md`.
 - OpenTofu manages only marcustack's own records:
   - the apex, `www` and `_atproto`.
   - `tofu/dns-record.json` lists those that exist so far.
@@ -266,7 +304,8 @@ Live, and verified with `just edge-check`.
   - the edge was still serving pages older than the deployed build,
   - until the pull zone's cache was purged.
 
-The rule, third on the site pull zone, in full:
+Three rules on the site pull zone do this.
+The gallery's was made by hand, and is third there. In full:
 
 ```
 3 Revalidate gallery HTML
@@ -285,6 +324,19 @@ IF ALL
     */galleries/*/
 ```
 
+OpenTofu manages the other two, in `tofu/personal.tf`.
+They take the same two actions, and cover `marcusgrant.se` only:
+
+- `personal_html` covers personal-site's pages.
+  - It matches every address except those under:
+    - `/css/` and `/asset/`, which cache long,
+    - `/gallery/`, `/galleries/` and `/pics/`.
+  - So it also covers `/gallery`, and pages without a final slash.
+- `gallery_list_html` covers exactly `/gallery/`.
+  - Neither of the other two rules matches that address.
+
+What the rules do:
+
 - Override Cache Time `0` makes the edge fetch HTML from storage on every request.
   - So no page is ever served stale after a deploy.
 - Override Browser Cache Time `0` makes browsers revalidate before reusing a page.
@@ -294,7 +346,8 @@ IF ALL
     - which waits for a purge-on-deploy stage.
 - Assets keep the pull zone's default lifetime of one day.
 - `just edge-check` verifies all of this, read-only,
-  - for every `gallery_urls` entry in the local config.
+  - for every `gallery_urls` entry in the local config,
+  - and for personal-site on `marcusgrant.se`.
 
 ### Target architecture, recorded, ordering open
 
@@ -302,25 +355,17 @@ IF ALL
   - and deploys as a subtree of the same two zones.
 - personal-site (11ty) deploys to its own third storage zone;
   - temporary by design.
-  - It gets no pull zone of its own.
 - Possible end state:
   - all of marcusgrant.se on exactly two zones,
   - one priced for heavy write-rarely assets,
   - one fast for HTML, JS, CSS, JSON, and light renditions.
   - Documented as a possibility, not scheduled.
 - Each gallery's permanent home is `marcusgrant.se/gallery/COLLECTION/`.
-  - The wedding gallery is live there, ahead of personal-site.
+  - The wedding gallery is live there.
   - personal-site's `/gallery/` page lists the galleries.
   - A subdomain was rejected: it added complexity and no benefit.
-- So one domain will serve both personal-site and the galleries.
-  - `marcusgrant.se` stays on the pull zone that serves the galleries.
-  - `/gallery/`, `/galleries/` and `/pics/` stay on the gallery's zones,
-    - and so does everything below them.
-  - One edge rule fetches every other address from personal-site's zone.
-    - It covers `marcusgrant.se` only.
-    - The pull zone's older hostname keeps serving just the galleries.
-  - The `/gallery/` list page is built by personal-site,
-    - but stored in the gallery's site zone.
+- So one domain serves both personal-site and the galleries.
+  - This is live; how it is split is under "marcusgrant.se".
 
 ### Post-MVP, dual-deploy migration
 

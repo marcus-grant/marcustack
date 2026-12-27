@@ -66,8 +66,8 @@ sync_run() {
     output_init 0
     sync_run
     [[ "${output}" != *"${ZONE}"* ]]
-    [[ "${output}" == *"INFO  : <site-zone>/a.jpg: Copied (new)"* ]]
-    [[ "${output}" == *"ERROR : <site-zone>: not listed"* ]]
+    [[ "${output}" == *"INFO  : <zone>/a.jpg: Copied (new)"* ]]
+    [[ "${output}" == *"ERROR : <zone>: not listed"* ]]
 }
 
 @test "terminal mode: --progress and a log file under /tmp" {
@@ -92,8 +92,8 @@ sync_run() {
     output_init 1 1
     STUB_ERR=1 sync_run
     [[ "${output}" == *$'progress 50%\rprogress 100%'* ]]
-    [[ "${output}" == *"progress 100%"*"INFO  : <site-zone>/a.jpg"* ]]
-    [[ "${output}" == *"ERROR : bucket <site-zone> not found"* ]]
+    [[ "${output}" == *"progress 100%"*"INFO  : <zone>/a.jpg"* ]]
+    [[ "${output}" == *"ERROR : bucket <zone> not found"* ]]
     [[ "${output}" != *"${ZONE}"* ]]
 }
 
@@ -114,7 +114,7 @@ log_file_removed() {
     output_init 1 1
     STUB_RC=3 sync_run
     log_file_removed
-    [[ "${output}" == *"INFO  : <site-zone>/a.jpg"* ]]
+    [[ "${output}" == *"INFO  : <zone>/a.jpg"* ]]
 }
 
 @test "terminal mode: the temp file is gone after SIGTERM mid-sync" {
@@ -155,5 +155,5 @@ log_file_removed() {
     [[ "${argv}" != *"--progress"* ]]
     [[ "${argv}" != *"--log-file"* ]]
     [[ "${output}" != *"${ZONE}"* ]]
-    [[ "${output}" == *"INFO  : <site-zone>/a.jpg"* ]]
+    [[ "${output}" == *"INFO  : <zone>/a.jpg"* ]]
 }

@@ -67,4 +67,12 @@ pipeline *ARGS:
 
 # Build personal-site from its configured refs; uploads nothing
 personal-build:
-    bash scripts/personal.sh
+    bash scripts/personal.sh build
+
+# Show what a personal-site deploy would change
+personal-dry-run:
+    bash scripts/personal.sh dry-run
+
+# Build personal-site and upload it
+personal-deploy:
+    bash scripts/personal.sh deploy
