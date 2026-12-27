@@ -41,9 +41,12 @@ Judgment gets reasoned around.
 
 - `~/.config/marcustack/`: credentials.
 - `~/.config/marcustack/tofu/`: OpenTofu's encrypted state and plan.
-- `~/.cache/marcustack/`: reserved, nothing writes here yet.
-  Caches go here, not `_build/` which `just clean` wipes, and not an
-  output tree a consumer reads.
+- `~/.cache/marcustack/`: the two personal-site checkouts.
+  - One of personal-site and one of personal-site-content.
+  - Every build resets and cleans them, so nobody works in them.
+  - Other caches go here too.
+    - Not in `_build/`, which `just clean` wipes.
+    - Not in an output tree a consumer reads.
 - `_build/`, `runs/`: repository-local, gitignored, wiped by
   `just clean`.
 
@@ -54,6 +57,10 @@ Judgment gets reasoned around.
 `just dns-check` also needs `dig`.
 The `just tofu-*` recipes need `tofu` 1.13 or later and `pass`.
 The test suite needs none of these three.
+
+`just personal-build` needs `git`, Node 22.13 or later, `npm`, `uv` and
+network access.
+Its tests use fakes for `node`, `npm` and `uv`.
 
 `python3` is needed by `scripts/hook/commit-msg` on the machine you
 commit from, and may be ported to a static binary later.

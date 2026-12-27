@@ -46,14 +46,6 @@ STAGE_RUN_DIR="${REPO_ROOT}/runs/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "${STAGE_RUN_DIR}"
 export STAGE_RUN_DIR
 
-# Exit 1 naming the run dir if any stage so far failed.
-halt_on_failure() {
-    if grep -l failure "${STAGE_RUN_DIR}"/*.status >/dev/null 2>&1; then
-        output_emit pipeline failure "a stage failed; see ${STAGE_RUN_DIR}"
-        exit 1
-    fi
-}
-
 PICS="${CFG_SITE_DIR}/pics/${CFG_COLLECTION_NAME}"
 SCHEMA="$(normpic_schema_path)"
 
@@ -71,7 +63,7 @@ run_stage verify-display -- verify_collection \
     "${PICS}/display" "${SCHEMA}" "${CFG_EXPECTED_COUNT}"
 run_stage verify-pairing -- verify_pairing \
     "${PICS}/original" "${PICS}/display"
-halt_on_failure
+halt_on_failure pipeline
 
 # Runs the galleria console script, not the module form.
 # The pipeline is what proves the installed executable works;
@@ -86,7 +78,7 @@ run_stage galleria -- uv tool run \
     "${MARCUSTACK_DERIVE:---no-derive}"
 run_stage verify-site -- verify_site \
     "${CFG_SITE_DIR}" "${CFG_COLLECTION_NAME}" "${CFG_EXPECTED_COUNT}"
-halt_on_failure
+halt_on_failure pipeline
 
 [[ "${MARCUSTACK_UPLOAD:-0}" == "1" ]] || exit 0
 run_stage upload -- upload_site \
@@ -95,6 +87,6 @@ run_stage upload -- upload_site \
     "${CFG_SITE_DIR}" "${CFG_COLLECTION_NAME}" \
     "${CFG_STALL_SECONDS}" "${CFG_SITE_TRANSPORT}" \
     "${CFG_RCLONE_CONF}" "${CFG_RCLONE_STALL_SECONDS}"
-halt_on_failure
+halt_on_failure pipeline
 
 output_emit pipeline success "all stages succeeded"

@@ -28,3 +28,12 @@ run_stage() {
     echo "${outcome}" >"${STAGE_RUN_DIR}/${name}.status"
     return 0
 }
+
+# Exit 1 naming $1 and the run dir if any stage so far failed.
+# Returns 0 otherwise, including when no stage has run.
+halt_on_failure() {
+    if grep -l failure "${STAGE_RUN_DIR}"/*.status >/dev/null 2>&1; then
+        output_emit "$1" failure "a stage failed; see ${STAGE_RUN_DIR}"
+        exit 1
+    fi
+}
