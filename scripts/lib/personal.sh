@@ -4,7 +4,8 @@
 # Refuses a folder that is not the top of its own repository, an origin
 # other than the one given, and a commit that is not on origin/main.
 # Nothing in the folder changes before those checks pass.
-# Also reads the build's settings and writes the gallery list.
+# Also reads the build's settings, writes the gallery list, builds the
+# site with Eleventy and checks what it built.
 # Uses _cfg_get from config.sh, which must be sourced first.
 #
 # Author: Marcus Grant
@@ -77,6 +78,86 @@ personal_gallery_index() {
         '[{title: $title, url: $url, photo_count: $count}]' \
         >"${file}"; then
         _personal_bad "cannot write gallery index: ${file}"
+        return 1
+    fi
+}
+
+# Oldest Node personal-site supports. npm only warns on an older one.
+PERSONAL_NODE_MAJOR=22
+PERSONAL_NODE_MINOR=13
+
+# Build personal-site in SITE from CONTENT, with the gallery list INDEX.
+# Uses neither personal-site's just recipes nor --output, so the output
+# is SITE/_site. An npm warning is not a failure.
+# Returns 0, or 1 naming what failed.
+personal_build() {
+    local site="$1" content="$2" index="$3" version status=0
+    local minimum="${PERSONAL_NODE_MAJOR}.${PERSONAL_NODE_MINOR}"
+    if ! command -v node >/dev/null 2>&1; then
+        _personal_bad "node not found; personal-site needs ${minimum}" \
+            "or newer"
+        return 1
+    fi
+    version="$(node --version)" || version=""
+    if [[ ! "${version}" =~ ^v([0-9]+)\.([0-9]+)\. ]] ||
+        ((10#${BASH_REMATCH[1]} < PERSONAL_NODE_MAJOR ||
+            (10#${BASH_REMATCH[1]} == PERSONAL_NODE_MAJOR &&
+                10#${BASH_REMATCH[2]} < PERSONAL_NODE_MINOR))); then
+        _personal_bad "node must be ${minimum} or newer, found:" \
+            "${version:-nothing}"
+        return 1
+    fi
+    if ! command -v uv >/dev/null 2>&1; then
+        _personal_bad "uv not found; personal-site names its stylesheets" \
+            "with it"
+        return 1
+    fi
+    (
+        cd "${site}" || exit 1
+        npm ci || exit 2
+        CONTENT_PATH="${content}" GALLERY_INDEX_PATH="${index}" \
+            npx --no-install @11ty/eleventy || exit 3
+    ) || status=$?
+    case "${status}" in
+    0) return 0 ;;
+    1) _personal_bad "cannot enter site folder: ${site}" ;;
+    2) _personal_bad "npm ci failed in ${site}" ;;
+    *) _personal_bad "eleventy failed in ${site}" ;;
+    esac
+    return 1
+}
+
+# Check the built site in OUT, the _site folder, for PERSONAL_COLLECTION.
+# Both index pages must have content, the gallery page must link to the
+# collection, and every linked /css/ file must exist, at least one.
+# Returns 0, or 1 naming the first problem.
+personal_verify() {
+    local out="$1" page href path found=0
+    local url="${PERSONAL_DOMAIN_URL}/gallery/${PERSONAL_COLLECTION}/"
+    for page in "${out}/index.html" "${out}/gallery/index.html"; do
+        if [[ ! -s "${page}" ]]; then
+            _personal_bad "missing or empty: ${page}"
+            return 1
+        fi
+    done
+    # An empty gallery list builds without error; this catches it.
+    if ! grep -qF -- "href=\"${url}\"" "${out}/gallery/index.html"; then
+        _personal_bad "gallery page does not link to ${url}"
+        return 1
+    fi
+    while IFS= read -r href; do
+        path="${href#href=\"}"
+        path="${path%\"}"
+        path="${path%%[?#]*}"
+        if [[ ! -f "${out}${path}" ]]; then
+            _personal_bad "linked stylesheet missing: ${out}${path}"
+            return 1
+        fi
+        found=1
+    done < <(grep -rhoE --include='*.html' 'href="/css/[^"]*"' \
+        "${out}" | sort -u)
+    if ((found == 0)); then
+        _personal_bad "no page links a stylesheet under /css/: ${out}"
         return 1
     fi
 }

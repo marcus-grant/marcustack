@@ -26,12 +26,76 @@ setup() {
     git -C "${ORIGIN}" commit -q -m one
     FIRST="$(git -C "${ORIGIN}" rev-parse HEAD)"
     CONFIG="${TEST_TMP}/config.toml"
+    SPACED="${TEST_TMP}/my dir"
+    mkdir -p "${SPACED}"
+    make_fakes
     source scripts/lib/config.sh
     source scripts/lib/personal.sh
 }
 
 teardown() {
     rm -rf "${TEST_TMP}"
+}
+
+# Write fake node, npm, npx and uv into FAKE_BIN. They use only shell
+# builtins, so a build test can run with FAKE_BIN as the whole PATH.
+# Each logs its name, directory, arguments and the two build variables.
+# FAKE_NODE_VERSION, FAKE_NPM_STATUS, FAKE_NPX_STATUS and FAKE_NPM_WARN
+# control what they do.
+make_fakes() {
+    FAKE_BIN="${TEST_TMP}/fake-bin"
+    export FAKE_LOG="${TEST_TMP}/fake.log"
+    export FAKE_NODE_VERSION="22.13.0"
+    mkdir -p "${FAKE_BIN}"
+    : >"${FAKE_LOG}"
+    printf '#!%s\n' "$(command -v bash)" >"${FAKE_BIN}/fake"
+    cat >>"${FAKE_BIN}/fake" <<'FAKE'
+name="${0##*/}"
+printf '%s|%s|%s|%s|%s\n' "${name}" "${PWD}" "$*" \
+    "${CONTENT_PATH:-}" "${GALLERY_INDEX_PATH:-}" >>"${FAKE_LOG}"
+case "${name}" in
+node) printf 'v%s\n' "${FAKE_NODE_VERSION}" ;;
+npm)
+    if [[ -n "${FAKE_NPM_WARN:-}" ]]; then
+        printf 'npm warn blocked an install script\n' >&2
+    fi
+    exit "${FAKE_NPM_STATUS:-0}"
+    ;;
+npx) exit "${FAKE_NPX_STATUS:-0}" ;;
+esac
+exit 0
+FAKE
+    local tool
+    for tool in node npm npx uv; do
+        cp "${FAKE_BIN}/fake" "${FAKE_BIN}/${tool}"
+        chmod +x "${FAKE_BIN}/${tool}"
+    done
+    rm "${FAKE_BIN}/fake"
+    SITE="${SPACED}/site"
+    CONTENT="${SPACED}/content"
+    INDEX="${SPACED}/galleries.json"
+    mkdir -p "${SITE}" "${CONTENT}"
+}
+
+# Run personal_build on SITE, CONTENT and INDEX with only the fakes.
+run_build() {
+    PATH="${FAKE_BIN}" run personal_build "${SITE}" "${CONTENT}" "${INDEX}"
+}
+
+# Write a valid built site to OUT, for the wedding collection.
+make_site() {
+    OUT="${SPACED}/site/_site"
+    PERSONAL_COLLECTION="wedding"
+    mkdir -p "${OUT}/gallery" "${OUT}/css" "${OUT}/post/one"
+    local css='<link rel="stylesheet" href="/css/site-abc123.css">'
+    printf '%s\n<h1>Home</h1>\n' "${css}" >"${OUT}/index.html"
+    printf '%s\n<a href="%s">Wedding</a>\n' "${css}" \
+        "https://marcusgrant.se/gallery/wedding/" \
+        >"${OUT}/gallery/index.html"
+    printf '<link rel="stylesheet" href="/css/post-def456.css">\n' \
+        >"${OUT}/post/one/index.html"
+    printf 'body {}\n' >"${OUT}/css/site-abc123.css"
+    printf 'body {}\n' >"${OUT}/css/post-def456.css"
 }
 
 # Commit TEXT as page.txt on the origin's current branch; print its ID.
@@ -309,4 +373,167 @@ assert_refused() {
     run personal_gallery_index "${TEST_TMP}/absent/galleries.json"
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"${TEST_TMP}/absent/galleries.json"* ]]
+}
+
+@test "personal_build refuses when node is missing" {
+    rm "${FAKE_BIN}/node"
+    run_build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"node"* ]]
+    [[ "$(grep -c '^npm|' "${FAKE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_build refuses node 22.9" {
+    FAKE_NODE_VERSION="22.9.0"
+    run_build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"22.13"* ]]
+    [[ "$(grep -c '^npm|' "${FAKE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_build accepts node 22.13" {
+    FAKE_NODE_VERSION="22.13.0"
+    run_build
+    [[ "$status" -eq 0 ]]
+}
+
+@test "personal_build accepts node 24.0" {
+    FAKE_NODE_VERSION="24.0.0"
+    run_build
+    [[ "$status" -eq 0 ]]
+}
+
+@test "personal_build refuses when uv is missing" {
+    rm "${FAKE_BIN}/uv"
+    run_build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"uv"* ]]
+    [[ "$(grep -c '^npm|' "${FAKE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_build runs npm ci then eleventy in SITE" {
+    local before="${PWD}" lines
+    PATH="${FAKE_BIN}" personal_build "${SITE}" "${CONTENT}" "${INDEX}"
+    [[ "${PWD}" == "${before}" ]]
+    [[ -z "${CONTENT_PATH:-}" && -z "${GALLERY_INDEX_PATH:-}" ]]
+    mapfile -t lines < <(grep -E '^(npm|npx)\|' "${FAKE_LOG}")
+    [[ "${#lines[@]}" -eq 2 ]]
+    [[ "${lines[0]}" == "npm|${SITE}|ci||" ]]
+    [[ "${lines[1]}" == \
+        "npx|${SITE}|--no-install @11ty/eleventy|${CONTENT}|${INDEX}" ]]
+}
+
+@test "personal_build returns 1 and skips eleventy when npm ci fails" {
+    export FAKE_NPM_STATUS=1
+    run_build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"npm ci"* ]]
+    [[ "$(grep -c '^npx|' "${FAKE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_build returns 1 when eleventy fails" {
+    export FAKE_NPX_STATUS=1
+    run_build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"eleventy"* ]]
+}
+
+@test "personal_build succeeds when npm only warns about a blocked script" {
+    export FAKE_NPM_WARN=1
+    run_build
+    [[ "$status" -eq 0 ]]
+    grep -q '^npx|' "${FAKE_LOG}"
+}
+
+@test "personal_build refuses a SITE that does not exist" {
+    SITE="${SPACED}/absent"
+    run_build
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${SITE}"* ]]
+    [[ "$(grep -c '^npm|' "${FAKE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_verify accepts a complete site" {
+    make_site
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 0 ]]
+}
+
+@test "personal_verify refuses a missing index.html" {
+    make_site
+    rm "${OUT}/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/index.html"* ]]
+}
+
+@test "personal_verify refuses an empty index.html" {
+    make_site
+    : >"${OUT}/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/index.html"* ]]
+}
+
+@test "personal_verify refuses a missing gallery page" {
+    make_site
+    rm "${OUT}/gallery/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/index.html"* ]]
+}
+
+@test "personal_verify refuses an empty gallery page" {
+    make_site
+    : >"${OUT}/gallery/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"${OUT}/gallery/index.html"* ]]
+}
+
+@test "personal_verify refuses a gallery page without the collection link" {
+    make_site
+    printf '<link rel="stylesheet" href="/css/site-abc123.css">\n' \
+        >"${OUT}/gallery/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"/gallery/wedding/"* ]]
+}
+
+@test "personal_verify refuses the collection address outside an href" {
+    make_site
+    printf '<p>https://marcusgrant.se/gallery/wedding/</p>\n' \
+        >"${OUT}/gallery/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"/gallery/wedding/"* ]]
+}
+
+@test "personal_verify matches the collection link as a fixed string" {
+    make_site
+    PERSONAL_COLLECTION="a.b"
+    printf '<a href="https://marcusgrant.se/gallery/aXb/">A</a>\n' \
+        >"${OUT}/gallery/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"/gallery/a.b/"* ]]
+}
+
+@test "personal_verify refuses a missing stylesheet linked from any page" {
+    make_site
+    rm "${OUT}/css/post-def456.css"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"/css/post-def456.css"* ]]
+}
+
+@test "personal_verify refuses a site that links no stylesheet" {
+    make_site
+    printf '<h1>Home</h1>\n' >"${OUT}/index.html"
+    printf '<a href="https://marcusgrant.se/gallery/wedding/">W</a>\n' \
+        >"${OUT}/gallery/index.html"
+    printf '<p>Post</p>\n' >"${OUT}/post/one/index.html"
+    run personal_verify "${OUT}"
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"/css/"* ]]
 }
