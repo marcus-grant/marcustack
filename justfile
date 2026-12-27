@@ -21,6 +21,7 @@ lint:
       scripts/edge-check.sh \
       scripts/dns-check.sh \
       scripts/tofu.sh \
+      scripts/personal.sh \
       test/*.sh \
       test/*.bats
 
@@ -63,3 +64,7 @@ tofu-apply:
 # Run the gallery pipeline
 pipeline *ARGS:
     bash scripts/pipeline.sh {{ARGS}}
+
+# Build personal-site from its pinned commits; uploads nothing
+personal-build:
+    bash scripts/personal.sh
