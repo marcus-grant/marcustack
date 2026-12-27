@@ -2,6 +2,7 @@
 # Tests for the personal-site build library. The checkout tests use
 # real git on local repositories in a temporary directory, with no user
 # or system git config. The config tests read an invented config file.
+# The upload tests use a fake rclone, so nothing leaves the machine.
 #
 # Author: Marcus Grant
 # Created: 2026-12-26
@@ -30,6 +31,7 @@ setup() {
     mkdir -p "${SPACED}"
     make_fakes
     source scripts/lib/config.sh
+    source scripts/lib/upload.sh
     source scripts/lib/personal.sh
 }
 
@@ -96,6 +98,40 @@ make_site() {
         >"${OUT}/post/one/index.html"
     printf 'body {}\n' >"${OUT}/css/site-abc123.css"
     printf 'body {}\n' >"${OUT}/css/post-def456.css"
+}
+
+# Prepare an upload: a valid site, a config file and a fake rclone.
+# The fake logs each call as one line in RCLONE_LOG, its arguments
+# joined by "|", and prints its last one, which holds the zone name.
+# FAKE_RCLONE_FAIL is the number of the call that exits 3.
+make_upload() {
+    make_site
+    CONF="${SPACED}/rclone.conf"
+    : >"${CONF}"
+    export RCLONE_LOG="${TEST_TMP}/rclone.log"
+    : >"${RCLONE_LOG}"
+    mkdir -p "${TEST_TMP}/rclone-bin"
+    cat >"${TEST_TMP}/rclone-bin/rclone" <<'FAKE'
+#!/usr/bin/env bash
+(IFS='|'; printf '%s\n' "$*") >>"${RCLONE_LOG}"
+printf 'INFO  : %s: done\n' "${@: -1}"
+printf 'ERROR : %s: retried\n' "${@: -1}" >&2
+[[ "$(wc -l <"${RCLONE_LOG}")" -ne "${FAKE_RCLONE_FAIL:-0}" ]] || exit 3
+FAKE
+    chmod +x "${TEST_TMP}/rclone-bin/rclone"
+    PATH="${TEST_TMP}/rclone-bin:${PATH}"
+}
+
+# Run personal_upload in log mode with invented zones, DRY as given.
+run_upload() {
+    output_init 0
+    run personal_upload "${OUT}" "${CONF}" secret-own secret-gallery 7 "$1"
+}
+
+# Assert that the last run failed before any rclone call.
+assert_no_upload() {
+    [[ "$status" -eq 1 ]]
+    [[ ! -s "${RCLONE_LOG}" ]]
 }
 
 # Commit TEXT as page.txt on the origin's current branch; print its ID.
@@ -804,4 +840,101 @@ assert_refused() {
     run personal_verify "${OUT}"
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"/css/"* ]]
+}
+
+@test "personal_upload makes the four calls, complete and in order" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    local common="-v|--stats|0|--checksum|--config|${CONF}"
+    common+="|--contimeout|7s|--timeout|7s"
+    local omit="--exclude|/gallery/**|--exclude|.gitkeep"
+    local dest="${OUT}|personal:secret-own"
+    local page="gallery/index.html" lines
+    mapfile -t lines <"${RCLONE_LOG}"
+    [[ "${#lines[@]}" -eq 4 ]]
+    [[ "${lines[0]}" == "copy|${common}|${omit}|--exclude|*.html|${dest}" ]]
+    [[ "${lines[1]}" == "copy|${common}|${omit}|${dest}" ]]
+    [[ "${lines[2]}" == \
+        "copyto|${common}|${OUT}/${page}|site:secret-gallery/${page}" ]]
+    [[ "${lines[3]}" == "sync|${common}|${omit}|${dest}" ]]
+}
+
+@test "personal_upload syncs only last, and never to the site remote" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    [[ "$(grep -c '^sync|' "${RCLONE_LOG}")" -eq 1 ]]
+    [[ "$(tail -n 1 "${RCLONE_LOG}")" == "sync|"* ]]
+    [[ "$(grep -c '^sync|.*|site:' "${RCLONE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_upload passes --dry-run on all four calls with DRY 1" {
+    make_upload
+    run_upload 1
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${RCLONE_LOG}")" -eq 4 ]]
+    [[ "$(grep -cF -- '|--dry-run|' "${RCLONE_LOG}")" -eq 4 ]]
+}
+
+@test "personal_upload passes --dry-run on no call with DRY 0" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l <"${RCLONE_LOG}")" -eq 4 ]]
+    [[ "$(grep -cF -- '--dry-run' "${RCLONE_LOG}")" -eq 0 ]]
+}
+
+@test "personal_upload stops after a failing second call" {
+    make_upload
+    export FAKE_RCLONE_FAIL=2
+    run_upload 0
+    [[ "$status" -eq 1 ]]
+    [[ "$(wc -l <"${RCLONE_LOG}")" -eq 2 ]]
+}
+
+@test "personal_upload makes no call when personal_verify fails" {
+    make_upload
+    mkdir "${OUT}/pics"
+    run_upload 0
+    assert_no_upload
+    [[ "$output" == *"${OUT}/pics"* ]]
+}
+
+@test "personal_upload makes no call with an unreadable CONF" {
+    make_upload
+    rm "${CONF}"
+    run_upload 0
+    assert_no_upload
+    [[ "$output" == *"${CONF}"* ]]
+}
+
+@test "personal_upload makes no call with a DRY other than 0 or 1" {
+    make_upload
+    run_upload ""
+    assert_no_upload
+    [[ "$output" == *"DRY"* ]]
+    run_upload true
+    assert_no_upload
+    [[ "$output" == *"DRY"* ]]
+}
+
+@test "personal_upload makes no call with an empty zone" {
+    make_upload
+    run personal_upload "${OUT}" "${CONF}" "" secret-gallery 7 0
+    assert_no_upload
+    [[ "$output" == *"zone"* ]]
+    run personal_upload "${OUT}" "${CONF}" secret-own "" 7 0
+    assert_no_upload
+    [[ "$output" == *"zone"* ]]
+}
+
+@test "personal_upload never prints a zone name in log mode" {
+    make_upload
+    run_upload 0
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"personal:<zone>: done"* ]]
+    [[ "$output" == *"site:<zone>/gallery/index.html: retried"* ]]
+    [[ "$output" != *"secret-own"* ]]
+    [[ "$output" != *"secret-gallery"* ]]
 }

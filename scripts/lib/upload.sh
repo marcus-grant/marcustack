@@ -230,8 +230,8 @@ _rclone_signal_cleanup() {
     kill -s "$2" "${BASHPID}"
 }
 
-# Run rclone with the site zone name replaced in the output it logs.
-# Args: site_zone subcommand rclone_args...
+# Run rclone with the zone name replaced in the output it logs.
+# Args: zone subcommand rclone_args...
 # The flags follow OUTPUT_MODE.
 # Log renderer: -v --stats 0, all output through the zone filter to
 # stderr.
@@ -251,7 +251,7 @@ _rclone_redacted() {
     fi
     if [[ -z "${logf}" ]]; then
         rclone "${cmd}" -v --stats 0 "$@" 2>&1 |
-            sed "s|${zone}|<site-zone>|g" >&2
+            sed "s|${zone}|<zone>|g" >&2
         return "${PIPESTATUS[0]}"
     fi
     local rc=0 saved
@@ -263,7 +263,7 @@ _rclone_redacted() {
     # off the screen until the filter has run.
     rclone "${cmd}" --progress --log-file "${logf}" "$@" >&2 2>>"${logf}" ||
         rc=$?
-    sed "s|${zone}|<site-zone>|g" <"${logf}" >&2
+    sed "s|${zone}|<zone>|g" <"${logf}" >&2
     rm -f "${logf}"
     trap - INT TERM
     [[ -z "${saved}" ]] || eval "${saved}"

@@ -603,7 +603,7 @@ STUB
         secret-zone /site c 7
     [[ "$status" -eq 0 ]]
     [[ "$output" != *"secret-zone"* ]]
-    [[ "$output" == *'Put "http://h/<site-zone>/x"'* ]]
+    [[ "$output" == *'Put "http://h/<zone>/x"'* ]]
 }
 
 @test "upload.sh sources output.sh itself" {

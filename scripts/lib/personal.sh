@@ -7,7 +7,10 @@
 # Also reads the build's settings, writes the gallery list, builds the
 # site with Eleventy and checks what it built.
 # Reads the deploy's settings separately, so building needs none of them.
+# Uploads the built site with rclone.
 # Uses _cfg_get from config.sh, which must be sourced first.
+# personal_upload uses _rclone_precheck and _rclone_redacted from
+# upload.sh, which must be sourced first too. Building does not need it.
 #
 # Author: Marcus Grant
 # Created: 2026-12-26
@@ -237,6 +240,46 @@ personal_verify() {
         _personal_bad "no page links a stylesheet under /css/: ${out}"
         return 1
     fi
+}
+
+# Upload the built site in OUT with rclone, using its config file CONF.
+# Args: OUT CONF ZONE GALLERY_ZONE STALL DRY.
+# All of it goes to ZONE, except the gallery page, which the gallery's
+# site zone GALLERY_ZONE serves. STALL is rclone's timeout in seconds.
+# DRY is 1 to change nothing, 0 to upload.
+# Returns 0, or 1 at the first failure; later calls are not made.
+personal_upload() {
+    local out="$1" conf="$2" zone="$3" gallery_zone="$4" stall="$5" dry="$6"
+    local page="gallery/index.html"
+    # Anything else could be a dry run misspelled.
+    if [[ "${dry}" != "0" && "${dry}" != "1" ]]; then
+        _personal_bad "DRY must be 0 or 1"
+        return 1
+    fi
+    # Without a zone the sync would reach the top level of the remote.
+    if [[ -z "${zone}" || -z "${gallery_zone}" ]]; then
+        _personal_bad "upload needs both zone names; one is empty"
+        return 1
+    fi
+    _rclone_precheck "${conf}" || return 1
+    personal_verify "${out}" || return 1
+    local -a flags=(--checksum --config "${conf}"
+        --contimeout "${stall}s" --timeout "${stall}s")
+    [[ "${dry}" == "0" ]] || flags+=(--dry-run)
+    # Never add --include: rclone does not define the order when it is
+    # mixed with --exclude, and the gallery page then lands in ZONE.
+    local -a skip=(--exclude "/gallery/**" --exclude .gitkeep)
+    # The order matters: stylesheets are in place before a page names
+    # them, and only the last call deletes anything.
+    _rclone_redacted "${zone}" copy "${flags[@]}" "${skip[@]}" \
+        --exclude "*.html" "${out}" "personal:${zone}" || return 1
+    _rclone_redacted "${zone}" copy "${flags[@]}" "${skip[@]}" \
+        "${out}" "personal:${zone}" || return 1
+    # copyto, never sync: a sync here would delete the galleries.
+    _rclone_redacted "${gallery_zone}" copyto "${flags[@]}" \
+        "${out}/${page}" "site:${gallery_zone}/${page}" || return 1
+    _rclone_redacted "${zone}" sync "${flags[@]}" "${skip[@]}" \
+        "${out}" "personal:${zone}" || return 1
 }
 
 # Run git so a login request fails instead of prompting.
