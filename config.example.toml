@@ -58,6 +58,8 @@ personal_zone_name = "your-personal-zone"
 # one AccessKey header line each, used by curl,
 # and ~/.config/marcustack/gallery/rclone.conf, used by rclone,
 # created with `rclone config --config PATH`.
+# rclone.conf has one remote per S3 zone: `site` for the gallery's site
+# zone and `personal` for personal-site's zone.
 # All three files are shared by every collection.
 # marcustack passes those paths along and never reads them.
 # Bunny storage endpoint for both zones, from the API/HTTP pane.

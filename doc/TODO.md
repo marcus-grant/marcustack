@@ -22,45 +22,10 @@ PRs land in order unless explicitly noted.
 Each PR is small enough to read in one sitting and ships one cohesive
 chunk of behavior.
 
-### Deploy personal-site to its own zone
+### Redirect www to the apex
 
-- personal-site deploys to its own storage zone.
-  - `tofu/personal.tf` creates it, with an edge rule for `/origin-test/`.
-  - It gets no pull zone of its own.
-  - `marcusgrant.se` stays on the pull zone that serves the galleries.
-- A deploy stage uploads personal-site's output to that zone.
-- The edge rule widens to every other address on `marcusgrant.se`.
-  - `/gallery/`, `/galleries/` and `/pics/` stay on the gallery's zones,
-    - and so does everything below them.
-  - It covers `marcusgrant.se` only.
-    - The pull zone also answers on its older hostname.
-    - That hostname keeps serving just the galleries.
-  - Write each exclusion in full: `*://marcusgrant.se/gallery/*`.
-    - A bare `*/gallery/*` also matches deeper paths.
-    - `/post/gallery/` is one.
-- personal-site builds the `/gallery/` list page.
-  - It is stored in the gallery's site zone, not personal-site's.
-- `www` redirects to the apex.
-- The front page redirect to the wedding gallery is disabled.
-  - It is not deleted, because `just tofu-apply` refuses deletes.
-- Its HTML revalidates at the edge, as the gallery's does.
-- personal-site's own docs still describe a sync script.
-  - They also describe a deploy recipe.
-  - Fixing them is personal-site's job, not this repository's.
-
-### Rename the pull zone config keys
-
-- `site_pullzone_id` and `site_pullzone_name` are misleading.
-  - They read as if they belong to the gallery's site zone.
-  - That is a storage zone.
-- That pull zone serves the whole domain.
-  - `domain_pullzone_*` is one candidate; the name is open.
-- The rename covers:
-  - the config keys,
-  - the OpenTofu variables,
-  - the tests,
-  - and the local config.
-- It changes nothing on Bunny.
+- `www.marcusgrant.se` redirects to `https://marcusgrant.se`.
+- It has no record in `tofu/dns-record.json` yet.
 
 ### Move OpenTofu state to Bunny storage
 
@@ -70,8 +35,7 @@ on the maintainer's laptop.
 A machine without that state would try to create every record again.
 
 - Until this lands, only that laptop runs `tofu plan` or `tofu apply`.
-- Deferred, but not for long: tentatively three or four PRs from now.
-  - Its exact place in the queue is open.
+- It is next after the `www` redirect.
   - It lands before any second machine runs either command.
     - That includes a CI/CD server.
 - The state moves to a private Bunny storage zone of its own.
@@ -89,6 +53,31 @@ A machine without that state would try to create every record again.
     - Bunny's S3 storage keeps no older versions of a file.
 - `tofu init -migrate-state` copies the existing state across.
 - Secrets handling: the maintainer executes this one.
+
+### Rename the generic site names
+
+Two names say `site` where that no longer says enough.
+Neither rename changes anything on Bunny.
+
+- `site_pullzone_id` and `site_pullzone_name` are misleading.
+  - They read as if they belong to the gallery's site zone.
+    - That is a storage zone.
+  - That pull zone serves the whole domain.
+    - `domain_pullzone_*` is one candidate; the name is open.
+  - The rename covers:
+    - the config keys,
+    - the OpenTofu variables,
+    - the tests,
+    - and the local config.
+- The rclone remote for the gallery's site zone is called `site`.
+  - Next to the `personal` remote, that reads like personal-site.
+  - The new name is open.
+  - The rename covers:
+    - `scripts/lib/upload.sh` and `scripts/lib/personal.sh`,
+    - their tests,
+    - the docs,
+    - and the local `rclone.conf`.
+  - The code and `rclone.conf` must change together, or uploads fail.
 
 ### Decide how to secure the domain
 
@@ -272,7 +261,6 @@ there; a direct call can.
 
 The root of the gallery's older hostname returns 404 since the Pelican
 placeholder was retired.
-`marcusgrant.se` already redirects its own front page.
 
 - An edge rule redirects the root to `gallery/wedding/`.
 - It is an edge change: state it in full and verify it by requests.
@@ -357,5 +345,8 @@ The maintainer watches its traffic for a few months first.
     - It looks under `~/.local/share/uv`.
   - The pipeline tests write run directories into the repo's `runs/`.
   - Both should use fixtures and a temporary directory instead.
+- personal-site's own docs still describe a sync script.
+  - They also describe a deploy recipe.
+  - Fixing them is personal-site's job, not this repository's.
 - The README's status line still says nothing is deployable.
   - The gallery is live.
